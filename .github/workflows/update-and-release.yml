@@ -26,9 +26,12 @@ jobs:
         with:
           name: VanitasClassFit
           path: dist/*.zip
-      - name: Publish if source or addon changed
+      - name: Publish GitHub and CurseForge
         env:
           GH_TOKEN: ${{ github.token }}
+          CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
+          CURSEFORGE_PROJECT_ID: ${{ secrets.CURSEFORGE_PROJECT_ID }}
+          CURSEFORGE_GAME_VERSION_IDS: ${{ vars.CURSEFORGE_GAME_VERSION_IDS }}
         shell: bash
         run: |
           set -euo pipefail
@@ -36,5 +39,26 @@ jobs:
           version=$(sed -n 's/^## Version: //p' VanitasClassFit/VanitasClassFit.toc | tr -d '\r')
           hash=$(sed -n 's/.*sha256="\([a-f0-9]*\)".*/\1/p' VanitasClassFit/Data/BiSData.lua | head -1)
           tag="v${version}-db-${hash:0:12}-${GITHUB_SHA:0:8}"
-          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$tag" "$file" --target "$GITHUB_SHA" --title "VanitasClassFit $version" --notes "Automatisch generierte Forever-Datenbank: $hash" --latest
+          name="VanitasClassFit $version (${hash:0:8}-${GITHUB_SHA:0:8})"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$file" --target "$GITHUB_SHA" --title "$name" --notes "Automatisch generierte Forever-Datenbank: $hash" --latest
+          fi
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq curseforge-upload.json; then
+            echo 'CurseForge upload already recorded.'
+            exit 0
+          fi
+          : "${CURSEFORGE_API_TOKEN:?Missing CurseForge API token}"
+          [[ "$CURSEFORGE_PROJECT_ID" =~ ^[0-9]+$ ]] || { echo 'Invalid project ID'; exit 1; }
+          api=https://wow.curseforge.com/api
+          curl --fail --silent --show-error --max-time 90 -H "X-Api-Token: $CURSEFORGE_API_TOKEN" "$api/game/versions" -o versions.json
+          if [[ -n "$CURSEFORGE_GAME_VERSION_IDS" ]]; then
+            ids=$(jq -ce --arg ids "$CURSEFORGE_GAME_VERSION_IDS" '($ids | split(",") | map(tonumber))' versions.json)
+            jq -e --argjson ids "$ids" 'map(.id) as $known | all($ids[]; . as $id | $known | index($id) != null)' versions.json >/dev/null
+          else
+            ids=$(jq -ce '[.[] | select(.name == "1.60.1") | .id] | if length == 1 then . else error("Set CURSEFORGE_GAME_VERSION_IDS to the verified Forever version ID") end' versions.json)
+          fi
+          jq -n --arg name "$name" --arg hash "$hash" --argjson ids "$ids" '{displayName:$name,changelog:("Automatisches Datenbank- und Addon-Update. Datenbank SHA-256: " + $hash),changelogType:"text",gameVersions:$ids,releaseType:"beta"}' > metadata.json
+          cp "$file" "dist/VanitasClassFit-${tag}.zip"
+          curl --fail --silent --show-error --max-time 180 -H "X-Api-Token: $CURSEFORGE_API_TOKEN" --form 'metadata=<metadata.json' --form "file=@dist/VanitasClassFit-${tag}.zip" "$api/projects/$CURSEFORGE_PROJECT_ID/upload-file" -o curseforge-upload.json
+          jq -e '.id | numbers | select(. > 0)' curseforge-upload.json
+          gh release upload "$tag" curseforge-upload.json

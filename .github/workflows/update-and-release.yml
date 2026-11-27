@@ -1,0 +1,40 @@
+name: Build Forever database and release
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+concurrency:
+  group: vcf-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - run: python Tools/update_bis.py
+      - run: find VanitasClassFit -name '*.lua' -print0 | xargs -0 -n1 luac5.1 -p
+      - run: python Tools/build_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VanitasClassFit
+          path: dist/*.zip
+      - name: Publish if source or addon changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=$(find dist -name '*.zip' -print -quit)
+          version=$(sed -n 's/^## Version: //p' VanitasClassFit/VanitasClassFit.toc | tr -d '\r')
+          hash=$(sed -n 's/.*sha256="\([a-f0-9]*\)".*/\1/p' VanitasClassFit/Data/BiSData.lua | head -1)
+          tag="v${version}-db-${hash:0:12}-${GITHUB_SHA:0:8}"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" "$file" --target "$GITHUB_SHA" --title "VanitasClassFit $version" --notes "Automatisch generierte Forever-Datenbank: $hash" --latest

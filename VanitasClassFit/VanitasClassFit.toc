@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: VanitasClassFit
+## Notes: Class suitability, equipment and talent comparison
+## Version: 0.6.1
+## SavedVariables: VanitasClassFitDB
+## OptionalDeps: ForeverBiS
+Data/BiSData.lua
+BiSEngine.lua
+Rotation.lua
+VanitasClassFit.lua

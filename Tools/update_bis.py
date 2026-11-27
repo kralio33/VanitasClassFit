@@ -11,7 +11,7 @@ def lua(x):
     if isinstance(x,bool): return str(x).lower()
     if isinstance(x,(int,float)) and math.isfinite(x): return str(x)
     if isinstance(x,list): return '{'+','.join(map(lua,x))+'}'
-    if isinstance(x,dict): return '{'+','.join('['+lua(k)+']='+lua(v) for k,v in x.items() if v is not None)+'}'
+    if isinstance(x,dict): return '{'+','.join('['+lua(k)+']='+lua(v) for k,v in sorted(x.items()) if v is not None)+'}'
     raise ValueError(f'Unsupported value {x!r}')
 def convert(db):
     zones={z['id']:z.get('name',str(z['id'])) for z in db.get('zones',[]) if 'id' in z}
@@ -51,8 +51,8 @@ def main():
     else:
         with urllib.request.urlopen(URL,timeout=90) as r: raw=r.read()
     db=json.loads(raw)
-    rows=list(convert(db))
+    rows=sorted(convert(db), key=lambda row: row['id'])
     if len(rows)<1000 or len({r['id'] for r in rows})!=len(rows) or len({slot for r in rows for slot in r['slots']})<15: raise SystemExit('Import aborted: too few items; old database preserved')
     out=a.output; out.parent.mkdir(parents=True,exist_ok=True); tmp=out.with_suffix('.tmp')
-    tmp.write_text('-- WoWSims Forever, MIT; see THIRD_PARTY.md\nVCFBiSData = {date='+lua(datetime.date.today().isoformat())+',sha256='+lua(hashlib.sha256(raw).hexdigest())+',count='+str(len(rows))+',items={\n'+',\n'.join(map(lua,rows))+'\n}}\n',encoding='utf-8'); tmp.replace(out); print(f'{len(rows)} items imported into {out}')
+    tmp.write_text('-- WoWSims Forever, MIT; see THIRD_PARTY.md\nVCFBiSData = {date='+lua(datetime.datetime.now(datetime.timezone.utc).date().isoformat())+',sha256='+lua(hashlib.sha256(raw).hexdigest())+',count='+str(len(rows))+',items={\n'+',\n'.join(map(lua,rows))+'\n}}\n',encoding='utf-8'); tmp.replace(out); print(f'{len(rows)} items imported into {out}')
 if __name__=='__main__': main()

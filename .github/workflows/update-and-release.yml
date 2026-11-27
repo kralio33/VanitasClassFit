@@ -1,10 +1,21 @@
 name: Build Forever database and release
 on:
   workflow_dispatch:
+    inputs:
+      existing_cf_file_id:
+        description: 'Nur Migration: bereits veröffentlichtes CurseForge-Datei-ID (identisches altes GitHub-ZIP)'
+        required: false
+        type: string
+        default: ''
   schedule:
     - cron: '17 3 * * *'
   push:
+    branches: [main]
     tags: ['v*']
+    paths:
+      - 'VanitasClassFit/**'
+      - '!VanitasClassFit/**/*.md'
+      - '!VanitasClassFit/**/*.txt'
 permissions:
   contents: write
 concurrency:
@@ -19,14 +30,38 @@ jobs:
         with:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - run: python -m unittest discover -s Tools -p test_release_state.py
       - run: python Tools/update_bis.py
       - run: find VanitasClassFit -name '*.lua' -print0 | xargs -0 -n1 luac5.1 -p
-      - run: python Tools/build_release.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: VanitasClassFit
-          path: dist/*.zip
+      - name: Compare actual addon payload with latest GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXISTING_CF_FILE_ID: ${{ inputs.existing_cf_file_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .release-state/previous
+          args=(--output .release-state/plan.json)
+          gh release list --limit 100 --json tagName,isDraft > .release-state/releases.json
+          if jq -e 'any(.[]; .isDraft == false)' .release-state/releases.json >/dev/null; then
+            gh release view --json tagName,assets > .release-state/previous.json
+            previous_tag=$(jq -er '.tagName' .release-state/previous.json)
+            gh release download "$previous_tag" --pattern 'VanitasClassFit-*.zip' --dir .release-state/previous
+            shopt -s nullglob
+            files=(.release-state/previous/*.zip)
+            [[ ${#files[@]} -eq 1 ]] || { echo 'Expected exactly one previous addon ZIP'; exit 1; }
+            args+=(--previous-zip "${files[0]}" --previous-tag "$previous_tag")
+            if jq -e 'any(.assets[]; .name == "curseforge-upload.json")' .release-state/previous.json >/dev/null; then
+              args+=(--uploaded)
+            fi
+          fi
+          if [[ -n "$EXISTING_CF_FILE_ID" ]]; then
+            [[ "$EXISTING_CF_FILE_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid existing file ID'; exit 1; }
+            args+=(--existing-cf-id "$EXISTING_CF_FILE_ID")
+          fi
+          python Tools/release_state.py "${args[@]}"
       - name: Publish GitHub and CurseForge
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
@@ -35,30 +70,109 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          file=$(find dist -name '*.zip' -print -quit)
-          version=$(sed -n 's/^## Version: //p' VanitasClassFit/VanitasClassFit.toc | tr -d '\r')
-          hash=$(sed -n 's/.*sha256="\([a-f0-9]*\)".*/\1/p' VanitasClassFit/Data/BiSData.lua | head -1)
-          tag="v${version}-db-${hash:0:12}-${GITHUB_SHA:0:8}"
-          name="VanitasClassFit $version (${hash:0:8}-${GITHUB_SHA:0:8})"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" "$file" --target "$GITHUB_SHA" --title "$name" --notes "Automatisch generierte Forever-Datenbank: $hash" --latest
-          fi
-          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq curseforge-upload.json; then
-            echo 'CurseForge upload already recorded.'
+          plan=.release-state/plan.json
+          action=$(jq -er '.action' "$plan")
+          tag=$(jq -er '.tag' "$plan")
+          version=$(jq -er '.software_version' "$plan")
+          dbdate=$(jq -er '.database_date' "$plan")
+          dbhash=$(jq -er '.database_hash' "$plan")
+          content=$(jq -er '.content_hash' "$plan")
+          if [[ "$action" == skip ]]; then
+            echo 'Unchanged runtime payload; already submitted to CurseForge. No release.'
             exit 0
+          fi
+          if [[ "$action" == legacy_pending ]]; then
+            echo '::error::Identical legacy release without upload marker. Run workflow manually with existing_cf_file_id, only if the old GitHub ZIP is the file already published on CurseForge.'
+            exit 1
+          fi
+          if [[ "$action" == adopt ]]; then
+            jq -n --argjson id "$(jq -er '.existing_cf_id' "$plan")" --arg hash "$content" '{id:$id,adopted:true,contentHash:$hash}' > curseforge-upload.json
+            gh release upload "$tag" curseforge-upload.json --clobber
+            echo 'Existing manually published CurseForge file recorded. No upload.'
+            exit 0
+          fi
+          if jq -e '.adoption_ignored == true' "$plan" >/dev/null; then
+            echo 'Existing file ID ignored: current addon differs from previous release.'
           fi
           : "${CURSEFORGE_API_TOKEN:?Missing CurseForge API token}"
           [[ "$CURSEFORGE_PROJECT_ID" =~ ^[0-9]+$ ]] || { echo 'Invalid project ID'; exit 1; }
-          api=https://wow.curseforge.com/api
-          curl --fail --silent --show-error --max-time 90 -H "X-Api-Token: $CURSEFORGE_API_TOKEN" "$api/game/versions" -o versions.json
-          if [[ -n "$CURSEFORGE_GAME_VERSION_IDS" ]]; then
-            ids=$(jq -ce --arg ids "$CURSEFORGE_GAME_VERSION_IDS" '($ids | split(",") | map(tonumber))' versions.json)
-            jq -e --argjson ids "$ids" 'map(.id) as $known | all($ids[]; . as $id | $known | index($id) != null)' versions.json >/dev/null
+          mkdir -p dist
+          if [[ "$action" == new ]]; then
+            release_id=$(jq -er '.release_id' "$plan")
+            name="VanitasClassFit v$release_id"
+            if jq -e '.database_changed and .software_changed' "$plan" >/dev/null; then
+              change='Addon- und Datenbankupdate'
+            elif jq -e '.database_changed' "$plan" >/dev/null; then
+              change='BiS-Datenbankupdate (Softwareversion unverändert)'
+            else
+              change='Addon-Update (Datenbank unverändert)'
+            fi
+            notes="$change. Software: $version; Datenbank: $dbdate; Datenbank SHA-256: $dbhash; Inhalt SHA-256: $content"
+            # A repeated historical tag can occur if upstream reverts on the same day.
+            # Reuse the original asset and marker instead of publishing duplicate content.
+            if jq -e --arg tag "$tag" 'any(.[]; .tagName == $tag)' .release-state/releases.json >/dev/null; then
+              gh release download "$tag" --pattern 'VanitasClassFit-*.zip' --dir dist
+              gh release edit "$tag" --latest
+            else
+              python Tools/build_release.py --release-id "$release_id"
+              file="dist/VanitasClassFit-v${release_id}.zip"
+              gh release create "$tag" "$file" --target "$GITHUB_SHA" --title "$name" --notes "$notes" --latest
+            fi
+          elif [[ "$action" == retry ]]; then
+            cp .release-state/previous/*.zip dist/
+            name=$(gh release view "$tag" --json name --jq .name)
+            notes=$(gh release view "$tag" --json body --jq .body)
           else
-            ids=$(jq -ce '[.[] | select(.name == "1.60.1") | .id] | if length == 1 then . else error("Set CURSEFORGE_GAME_VERSION_IDS to the verified Forever version ID") end' versions.json)
+            echo 'Unexpected release action'; exit 1
           fi
-          jq -n --arg name "$name" --arg hash "$hash" --argjson ids "$ids" '{displayName:$name,changelog:("Automatisches Datenbank- und Addon-Update. Datenbank SHA-256: " + $hash),changelogType:"text",gameVersions:$ids,releaseType:"beta"}' > metadata.json
-          cp "$file" "dist/VanitasClassFit-${tag}.zip"
-          curl --fail --silent --show-error --max-time 180 -H "X-Api-Token: $CURSEFORGE_API_TOKEN" --form 'metadata=<metadata.json' --form "file=@dist/VanitasClassFit-${tag}.zip" "$api/projects/$CURSEFORGE_PROJECT_ID/upload-file" -o curseforge-upload.json
-          jq -e '.id | numbers | select(. > 0)' curseforge-upload.json
+          shopt -s nullglob
+          files=(dist/*.zip)
+          [[ ${#files[@]} -eq 1 ]] || { echo 'Expected exactly one release ZIP'; exit 1; }
+          file=${files[0]}
+          # Verify the actual archive (including a retry or reused historical release).
+          python - "$file" "$content" <<'PY'
+          import sys, pathlib
+          sys.path.insert(0, 'Tools')
+          from release_state import payload_hash, read_archive
+          actual, _ = payload_hash(read_archive(pathlib.Path(sys.argv[1])))
+          if actual != sys.argv[2]: raise SystemExit('Release archive does not match planned payload')
+          PY
+          echo 'artifact=true' >> "$GITHUB_OUTPUT"
+          gh release view "$tag" --json assets > .release-state/assets.json
+          if jq -e 'any(.assets[]; .name == "curseforge-upload.json")' .release-state/assets.json >/dev/null; then
+            echo 'CurseForge submission already recorded.'; exit 0
+          fi
+          api=https://wow.curseforge.com/api
+          curl --fail --silent --show-error --max-time 90 -H "X-Api-Token: $CURSEFORGE_API_TOKEN" "$api/game/versions" -o .release-state/versions.json
+          if [[ -n "$CURSEFORGE_GAME_VERSION_IDS" ]]; then
+            ids=$(jq -ce --arg ids "$CURSEFORGE_GAME_VERSION_IDS" '($ids | split(",") | map(tonumber))' .release-state/versions.json)
+            jq -e --argjson ids "$ids" 'map(.id) as $known | ($ids|length)>0 and all($ids[]; . as $id | $known | index($id) != null)' .release-state/versions.json >/dev/null
+          else
+            ids=$(jq -ce '[.[] | select(.name == "1.60.1") | .id] | if length == 1 then . else error("Set CURSEFORGE_GAME_VERSION_IDS to the verified Forever version ID") end' .release-state/versions.json)
+          fi
+          jq -n --arg name "$name" --arg notes "$notes" --argjson ids "$ids" '{displayName:$name,changelog:$notes,changelogType:"text",gameVersions:$ids,releaseType:"beta"}' > .release-state/metadata.json
+          http=$(curl --silent --show-error --max-time 180 -H "X-Api-Token: $CURSEFORGE_API_TOKEN" --form 'metadata=<.release-state/metadata.json' --form "file=@$file" "$api/projects/$CURSEFORGE_PROJECT_ID/upload-file" -o .release-state/cf-response.json -w '%{http_code}')
+          if [[ "$http" =~ ^2[0-9][0-9]$ ]] && jq -e '.id | numbers | select(. > 0)' .release-state/cf-response.json >/dev/null; then
+            jq --arg hash "$content" '. + {contentHash:$hash,submissionOnly:true}' .release-state/cf-response.json > curseforge-upload.json
+          else
+            # Only accept an explicit duplicate response for this project; unrelated errors fail.
+            duplicate=$(python - .release-state/cf-response.json <<'PY'
+          import re, sys, pathlib
+          s=pathlib.Path(sys.argv[1]).read_text(errors='replace')
+          m=re.search(r'File is a duplicate of file #(\d+)\s*\([^\r\n]*?\) on VanitasClassFit\b',s,re.I)
+          print(m.group(1) if m else '')
+          PY
+          )
+            if [[ -n "$duplicate" ]]; then
+              jq -n --argjson id "$duplicate" --arg hash "$content" '{id:$id,duplicate:true,contentHash:$hash}' > curseforge-upload.json
+            else
+              echo "::error::CurseForge upload failed (HTTP $http)"; cat .release-state/cf-response.json; exit 1
+            fi
+          fi
           gh release upload "$tag" curseforge-upload.json
+          echo 'CurseForge submission recorded; moderation/approval remains separate.'
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.artifact == 'true'
+        with:
+          name: VanitasClassFit
+          path: dist/*.zip

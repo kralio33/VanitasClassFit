@@ -3,7 +3,7 @@
 > **Dein persönlicher Ausrüstungsberater für WoW Forever.**  
 > Nicht nur das Item zählt – sondern wie es zu deinem Charakter passt.
 
-![Version](https://img.shields.io/badge/Version-0.6.2-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
+![Version](https://img.shields.io/badge/Version-0.7.0-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
 
 VanitasClassFit (VCF) ist ein eigenständiges World-of-Warcraft-Addon, das die Eignung von Gegenständen für verschiedene Klassen analysiert und persönliche Ausrüstungsempfehlungen auf Basis von Talenten, Attributen und Setboni erstellt. Es hilft dir, Loot einzuordnen, sinnvolle Upgrades zu erkennen und Schwachstellen deiner Ausrüstung zu finden.
 
@@ -75,7 +75,7 @@ Die eigene Liste nutzt Basisskalierungsdaten, Mindestlevel, bekannte Klassen-/Fr
 
 ## Installation
 
-1. Das Release-Archiv `VanitasClassFit-v0.6.2-db.<Datenbankversion>-<Hash>.zip` entpacken.
+1. Das Release-Archiv `VanitasClassFit-v0.7.0-db.<Datenbankversion>-<Hash>.zip` entpacken.
 2. Den enthaltenen Ordner `VanitasClassFit` in den Addon-Ordner der verwendeten WoW-Forever-Installation kopieren.
 3. Bei einem Update den bisherigen Addon-Ordner ersetzen.
 4. Spiel starten und VanitasClassFit in der Addon-Liste aktivieren. Bei laufendem Spiel `/reload` ausführen.
@@ -117,13 +117,24 @@ Das Addon analysiert Gegenstandswerte, Klassenbeschränkungen, Rüstungstypen un
 ────────────────────────
 VanitasClassFit
 Klasseneignung
-1. Jäger – Überleben       2,40
-2. Schurke – Kampf         2,10
-3. Druide – Wilder Kampf   1,85
+Item-Ausrichtung: Zauber / Heilung
+1. Priester – Heilig       84%
+2. Druide – Wiederherstellung 77%
+3. Magier – Arkan          68%
 ────────────────────────
 ```
 
-Die Werte sind heuristische Eignungspunkte, keine Prozentwahrscheinlichkeiten und keine Aussage darüber, welches Gruppenmitglied das Item tatsächlich am dringendsten benötigt.
+Die Werte sind normierte heuristische Eignungswerte (0–100 %), keine Prozentwahrscheinlichkeiten und keine Aussage darüber, welches Gruppenmitglied das Item tatsächlich am dringendsten benötigt.
+
+#### Neuer Bewertungsansatz ab 0.7.0
+
+- `C_Item.GetItemStats` liefert strukturierte Werte, die über erkannten Tooltip-Werten Vorrang haben. Fehlende Werte werden weiterhin aus dem Tooltip ergänzt; die Quellen werden nicht addiert. Die API kann je nach Client und Effekt unvollständig sein.
+- Die Item-Ausrichtung unterscheidet Zauber/Heilung, physischen Kampf, Tank und gemischte Werte. Rollenfremde Profile erhalten einen Abschlag. Waffen-DPS zählt bei der Klasseneignung nur für passende Angriffsrollen und nicht für zauberorientierte Waffen.
+- Attributgewichte werden je Attribut gegen das höchste Profilgewicht normalisiert. Unter Stufe 40 erhalten Intelligenz und Willenskraft bei Zauber- und Heilprofilen einen heuristischen Bonus. Die Stufe ist die Mindeststufe des Gegenstands (ersatzweise Charakterstufe).
+- Shift zeigt die zwei wichtigsten Attributbeiträge je Klasse sowie die ausgelesenen Werte und deren Quelle. Ein mögliches persönliches Upgrade mit rollenfremder Ausrichtung führt zu einer Prüfempfehlung statt automatisch zu Bedarf.
+- Persönliche Punkte und BiS behalten ihre separate Gewichtung; die gemeinsame Waffenbewertung berücksichtigt nun die Zauber-Ausrichtung und ignoriert reguläre Waffen-DPS bei Druiden. DPS-Rotationsformeln wurden nicht geändert. Die BiS-Datenbank bleibt unverändert.
+
+Regressionstest: Rute des Schlafwandlers (+11 Intelligenz, +10 Willenskraft, 23,75 Waffen-DPS): Priester, Druide und Magier liegen im Modell vorn, Jäger dahinter, Krieger nicht in der Empfehlung. Das ist keine verifizierte BiS-Liste.
 
 ### 2. Persönlicher Ausrüstungsvergleich
 
@@ -340,7 +351,8 @@ Für eine hilfreiche Fehlermeldung `/vcf debug` aktivieren und den Fehler reprod
 
 | Version | Änderungen |
 | --- | --- |
-| **0.6.2** | Grafische Tooltip-Trennlinien, Shift-Details, bedingte DPS-Zeilen und vollständige BiS-Ränge |
+| **0.7.0** | Strukturierte Attributerkennung, rollenspezifischer ClassFit, normalisierte Scores, Erklärungen und Loot-Prüfhinweise |
+| 0.6.2 | Grafische Tooltip-Trennlinien, Shift-Details, bedingte DPS-Zeilen und vollständige BiS-Ränge |
 | 0.6.1 | Automatisierter Build, Datenbankprüfung und bisinfo |
 | 0.6.0 | BiS-Engine, Importer, Ranglisten, Dungeon Advisor (Datenimport erforderlich) |
 | 0.5.1 | Tooltip-Redesign mit abgegrenztem Block und zwei Anzeigemodi |
@@ -352,6 +364,8 @@ Für eine hilfreiche Fehlermeldung `/vcf debug` aktivieren und den Fehler reprod
 | 0.1.0 | Klassenübergreifende Itembewertung im Tooltip |
 
 ## Tests und Entwicklungsstand
+
+Für 0.7.0 wurden Lua-Syntax und isolierte Tests zur Rute des Schlafwandlers, API-Priorität, Waffentempo, Rollen-Ausrichtung und Waffen ohne Attribute mit Lua 5.4 geprüft. Kein Live-Test im Forever-Client; die Gewichte und API-Abdeckung bleiben zu validieren.
 
 Laut bisheriger Release-Dokumentation wurden Lua-Syntax, ZIP-Integrität und isolierte Modelle für Setverlust, Seterhalt, Waffen-Upgrades, Mana, Pet-Uptime und DPS-Komponentensummen geprüft. Ein Live-Test im WoW-Forever-Client steht aus. In v0.6.1 werden Import und Packaging mit synthetischen Testdaten geprüft; der Live-Import war in der Erstellungsumgebung nicht möglich. Die GitHub-Pipeline wurde nicht live ausgeführt.
 
@@ -374,5 +388,5 @@ Geplante Ideen, noch nicht Bestandteil der aktuellen Version:
 
 ---
 
-**VanitasClassFit · v0.6.2 · Alpha**  
+**VanitasClassFit · v0.7.0 · Alpha**  
 Ein unabhängiges Community-Addon für WoW Forever. Keine offizielle Zugehörigkeit zum Spielbetreiber. Eine Lizenz wurde bislang nicht festgelegt.

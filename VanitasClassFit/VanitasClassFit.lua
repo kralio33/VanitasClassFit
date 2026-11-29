@@ -41,7 +41,7 @@ local armor={WARRIOR=4,PALADIN=4,HUNTER=3,ROGUE=2,PRIEST=1,SHAMAN=3,MAGE=1,WARLO
 local weapons={WARRIOR='0 1 2 3 4 5 6 7 8 10 13 15 16 18',PALADIN='0 1 4 5 6 7 8',HUNTER='0 1 2 3 6 7 8 10 13 15 16 18',ROGUE='2 3 4 7 13 15 16 18',PRIEST='4 10 15 19',SHAMAN='0 1 4 5 10 13 15',MAGE='7 10 15 19',WARLOCK='7 10 15 19',DRUID='4 5 10 13 15'}
 local shields={WARRIOR=true,PALADIN=true,SHAMAN=true}
 local names={WARRIOR='Krieger',PALADIN='Paladin',HUNTER='Jäger',ROGUE='Schurke',PRIEST='Priester',SHAMAN='Schamane',MAGE='Magier',WARLOCK='Hexenmeister',DRUID='Druide'}
-local aliases={str={'stärke','strength'},agi={'beweglichkeit','agility'},sta={'ausdauer','stamina'},int={'intelligenz','intellect'},spi={'willenskraft','spirit'},ap={'angriffskraft','attack power'},rap={'distanzangriffskraft','ranged attack power'},sp={'zaubermacht','zauberschaden','spell power','spell damage','damage done by magical spells'},heal={'heilung','healing'},crit={'kritische','kritisch','critical strike','crit chance'},hit={'trefferwertung','trefferchance','hit rating','hit chance','chance to hit'},haste={'tempowertung','tempo','haste'},defense={'verteidigung','defense'},dodge={'ausweichen','dodge'},parry={'parieren','parry'},block={'blockwert','blockwertung','block chance','block value','block rating'},mp5={'mana pro 5','mana every 5','mana per 5'},armor={'rüstung','armor'}}
+local aliases={str={'stärke','strength'},agi={'beweglichkeit','agility'},sta={'ausdauer','stamina'},int={'intelligenz','intellect'},spi={'willenskraft','spirit'},ap={'angriffskraft','attack power'},rap={'distanzangriffskraft','ranged attack power'},sp={'zaubermacht','zauberschaden','spell power','spell damage','damage done by magical spells'},heal={'heilung','healing'},crit={'kritische','kritisch','critical strike','crit chance'},hit={'trefferwertung','trefferchance','hit rating','hit chance','chance to hit'},haste={'tempowertung','haste rating','haste'},defense={'verteidigung','defense'},dodge={'ausweichen','dodge'},parry={'parieren','parry'},block={'blockwert','blockwertung','block chance','block value','block rating'},mp5={'mana pro 5','mana every 5','mana per 5'},armor={'rüstung','armor'}}
 local order={'rap','mp5','heal','sp','str','agi','sta','int','spi','ap','crit','hit','haste','defense','dodge','parry','block','armor'}
 local function clean(s) return s:gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r',''):gsub('Ä','ä'):gsub('Ö','ö'):gsub('Ü','ü'):lower() end
 local function readStats(lines)
@@ -51,11 +51,11 @@ local function readStats(lines)
   -- Skip weapon damage, requirements, temporary effects and flavor text.
   if not (s:find('schaden pro sekunde',1,true) or s:find('damage per second',1,true) or s:find('benutzen:',1,true) or s:find('use:',1,true) or s:find('chance on hit',1,true) or s:find('chance bei treffer',1,true) or s:find('erfordert',1,true) or s:find('requires',1,true) or s:find('haltbarkeit',1,true) or s:find('durability',1,true)) then
    local n=tonumber(((s:match('([%d]+[.,]?%d*)') or ''):gsub(',','.')))
-   if n and n>0 then
+   if n and n>0 and not (s:find('^gegenstandsstufe') or s:find('^item level') or s:find('^benötigt') or s:find('^verkaufspreis') or s:find('^sell price') or s:find('^%s*[%d.,]+%s*%-') or s:find('^tempo') or s:find('^speed')) then
     for _,k in ipairs(order) do
      local found=false
      for _,word in ipairs(aliases[k]) do if s:find(word,1,true) then found=true; break end end
-     if found then
+     if found and (not ({str=true,agi=true,sta=true,int=true,spi=true})[k] or s:match('^%s*%+?%d+%s+') or s:find('^anlegen:') or s:find('^equip:') or s:find('^increases ') or s:find('^erhöht ') or s:match('^%a+%s+%+%d+')) then
       if s:find('%%') and (k=='hit' or k=='crit' or k=='haste' or k=='dodge' or k=='parry' or k=='block') then n=n*({hit=10,crit=14,haste=10,dodge=12,parry=15,block=5})[k] end
       stats[k]=(stats[k] or 0)+n; if k=='hit' and not s:find('%%') then stats.hitRatingUnknown=1 end; break
      end
@@ -64,6 +64,47 @@ local function readStats(lines)
   end
  end
  return stats
+end
+-- Structured stats take precedence over localized tooltip text, never sum both.
+local apiKeys={ITEM_MOD_STRENGTH_SHORT='str',ITEM_MOD_AGILITY_SHORT='agi',ITEM_MOD_STAMINA_SHORT='sta',ITEM_MOD_INTELLECT_SHORT='int',ITEM_MOD_SPIRIT_SHORT='spi',ITEM_MOD_ATTACK_POWER_SHORT='ap',ITEM_MOD_RANGED_ATTACK_POWER_SHORT='rap',ITEM_MOD_SPELL_POWER_SHORT='sp',ITEM_MOD_SPELL_DAMAGE_DONE_SHORT='sp',ITEM_MOD_HEALING_DONE_SHORT='heal',ITEM_MOD_CRIT_RATING_SHORT='crit',ITEM_MOD_HIT_RATING_SHORT='hit',ITEM_MOD_HASTE_RATING_SHORT='haste',ITEM_MOD_DEFENSE_SKILL_RATING_SHORT='defense',ITEM_MOD_DODGE_RATING_SHORT='dodge',ITEM_MOD_PARRY_RATING_SHORT='parry',ITEM_MOD_BLOCK_RATING_SHORT='block',ITEM_MOD_MANA_REGENERATION_SHORT='mp5',RESISTANCE0_NAME='armor'}
+local function itemStats(link,lines)
+ local stats=readStats(lines); local source='tooltip'
+ local api=C_Item and C_Item.GetItemStats or GetItemStats
+ if type(api)=='function' then
+  local ok,raw=pcall(api,type(link)=='number' and ('item:'..link) or link)
+  if ok and type(raw)=='table' then
+   local mapped={}
+   for k,v in pairs(raw) do local dest=apiKeys[k]; if dest and type(v)=='number' then mapped[dest]=math.max(mapped[dest] or 0,v) end end
+   if next(mapped) then
+    for k,v in pairs(mapped) do stats[k]=v end
+    if mapped.hit then stats.hitRatingUnknown=1 end
+    source='API + tooltip'
+   end
+  end
+ end
+ return stats,source
+end
+local function orientation(st)
+ local magic=(st.int or 0)+(st.spi or 0)+(st.sp or 0)+(st.heal or 0)+(st.mp5 or 0)*2
+ local physical=(st.str or 0)+(st.agi or 0)+(st.ap or 0)*.5+(st.rap or 0)*.5
+ local tank=(st.defense or 0)+(st.dodge or 0)+(st.parry or 0)+(st.block or 0)
+ if magic>0 and magic>=2*physical and magic>tank then return 'magic' end
+ if tank>0 and tank>=magic+physical then return 'tank' end
+ if physical>0 and physical>=2*magic then return 'physical' end
+ return 'mixed'
+end
+local function orientationLabel(o)
+ return ({magic=L('Zauber / Heilung','Caster / healing'),physical=L('Physischer Kampf','Physical combat'),tank=L('Tank','Tank'),mixed=L('Gemischt / neutral','Mixed / neutral')})[o]
+end
+local function roleFactor(p,o)
+ if o=='magic' and p.role~='heal' and p.role~='caster' then return p.role=='ranged' and .35 or .25 end
+ if o=='physical' and (p.role=='heal' or p.role=='caster') then return .35 end
+ return 1
+end
+local function adjustedWeight(p,k,level)
+ local w=p.w[k] or 0
+ if level<40 and (p.role=='caster' or p.role=='heal') and (k=='int' or k=='spi') then w=w*1.2 end
+ return w
 end
 local function eligible(p,ic,sub,slot,level,required)
  if required and not required[p.class] then return false end
@@ -81,21 +122,34 @@ local function eligible(p,ic,sub,slot,level,required)
  end
  return true
 end
-local function rank(stats,ic,sub,slot,level,required)
- local result,best={},{}
+local function rank(stats,ic,sub,slot,level,required,dps)
+ local result,best={},{}; local o=orientation(stats)
+ local maxima={}
+ for _,p in ipairs(profiles) do for _,k in ipairs(keys) do maxima[k]=math.max(maxima[k] or 0,adjustedWeight(p,k,level)) end end
  for _,p in ipairs(profiles) do
   if eligible(p,ic,sub,slot,level,required) then
-   local score,total=0,0
-   for k,n in pairs(stats) do if k~='armor' and k~='hitRatingUnknown' then score=score+n*(p.w[k] or 0); total=total+n end end
+   local score,total=0,0; local contributions={}
+   for _,k in ipairs(keys) do local n=stats[k] or 0
+    if k~='armor' and n>0 and maxima[k]>0 then
+     local v=n*adjustedWeight(p,k,level)/maxima[k]; score=score+v; total=total+n
+     if v>0 then contributions[#contributions+1]={k=k,v=v} end
+    end
+   end
+   -- Weapon damage only for a role that actually attacks with that weapon;
+   -- a caster-oriented stat stick must not rank as a melee weapon by DPS alone.
+   if ic==2 and dps and dps>0 and o~='magic' then
+    local ranged=slot=='INVTYPE_RANGED' or slot=='INVTYPE_RANGEDRIGHT' or slot=='INVTYPE_THROWN'
+    local v=dps*.5; total=total+v
+    if (ranged and p.role=='ranged') or (not ranged and (p.role=='melee' or p.role=='tank') and p.class~='DRUID') then score=score+v end
+   end
    if total>0 then
-    score=score/total
+    score=score/total*roleFactor(p,o)
     if ic==4 and sub>=1 and sub<=4 and slot~='INVTYPE_CLOAK' then
      local max=armor[p.class]; if level<40 and max>=3 then max=max-1 end
      if sub<max then score=score*((p.role=='heal' or p.role=='caster') and .97 or .85) end
     end
-    if ic==2 and (sub==2 or sub==3 or sub==18) and p.class=='HUNTER' then score=score*1.3 end
-    if ic==4 and sub==6 and p.role=='tank' then score=score*1.2 end
-    if score>0 and (not best[p.class] or score>best[p.class].score) then best[p.class]={p=p,score=score} end
+    table.sort(contributions,function(a,b) return a.v>b.v end)
+    if score>.005 and (not best[p.class] or score>best[p.class].score) then best[p.class]={p=p,score=score,contributions=contributions} end
    end
   end
  end
@@ -103,6 +157,7 @@ local function rank(stats,ic,sub,slot,level,required)
  table.sort(result,function(a,b) if a.score==b.score then return a.p.class<b.p.class end return a.score>b.score end)
  return result
 end
+local statNames={str=L('Stärke','Strength'),agi=L('Beweglichkeit','Agility'),sta=L('Ausdauer','Stamina'),int=L('Intelligenz','Intellect'),spi=L('Willenskraft','Spirit'),ap=L('Angriffskraft','Attack power'),rap=L('Distanzangriffskraft','Ranged AP'),sp=L('Zaubermacht','Spell power'),heal=L('Heilung','Healing'),mp5='MP5',crit=L('Krit','Crit'),hit=L('Treffer','Hit'),haste=L('Tempo','Haste'),defense=L('Verteidigung','Defense'),dodge=L('Ausweichen','Dodge'),parry=L('Parieren','Parry'),block=L('Blocken','Block'),armor=L('Rüstung','Armor')}
 -- Equipment comparison: simulate slot replacements and set thresholds, never equip items.
 local slotMap={INVTYPE_HEAD={1},INVTYPE_NECK={2},INVTYPE_SHOULDER={3},INVTYPE_CHEST={5},INVTYPE_ROBE={5},INVTYPE_WAIST={6},INVTYPE_LEGS={7},INVTYPE_FEET={8},INVTYPE_WRIST={9},INVTYPE_HAND={10},INVTYPE_FINGER={11,12},INVTYPE_TRINKET={13,14},INVTYPE_CLOAK={15},INVTYPE_WEAPON={16,17},INVTYPE_WEAPONMAINHAND={16},INVTYPE_WEAPONOFFHAND={17},INVTYPE_2HWEAPON={16},INVTYPE_SHIELD={17},INVTYPE_HOLDABLE={17},INVTYPE_RANGED={18},INVTYPE_RANGEDRIGHT={18},INVTYPE_THROWN={18},INVTYPE_RELIC={18}}
 local function bonusParts(s)
@@ -145,7 +200,8 @@ local function itemRecord(link,lines)
   local v=s:match('([%d]+[.,]?%d*)%s*schaden pro sekunde') or s:match('([%d]+[.,]?%d*)%s*damage per second')
   if v then dps=tonumber((v:gsub(',','.'))) end
  end
- return {link=link,slot=slot,ic=ic,sub=sub,stats=readStats(base),set=(setID and setID>0 and 'id:'..setID) or (setName and 'name:'..setName),setName=setName,bonuses=bonuses,unknown=unknown,required=required,dps=dps,speed=speed,unique=unique,restricted=restricted}
+ local stats,statSource=itemStats(link,base)
+ return {link=link,slot=slot,ic=ic,sub=sub,stats=stats,statSource=statSource,orientation=orientation(stats),set=(setID and setID>0 and 'id:'..setID) or (setName and 'name:'..setName),setName=setName,bonuses=bonuses,unknown=unknown,required=required,dps=dps,speed=speed,unique=unique,restricted=restricted}
 end
 -- Read-only Forever trait adapter. No talent purchases or configuration writes.
 local function safe(fn,...)
@@ -241,6 +297,8 @@ end
 local function weaponValue(item,p,slot)
  if not item.dps then return 0 end
  if p.role=='ranged' and slot==18 then return item.dps*5 end
+ if item.ic==2 and orientation(item.stats or {})=='magic' then return 0 end
+ if p.class=='DRUID' then return 0 end
  if p.role=='melee' or p.role=='tank' then if slot==16 then return item.dps*4 elseif slot==17 then return item.dps*2 end end
  return 0
 end
@@ -425,7 +483,7 @@ local function compare(tooltip,link,lines)
    if candidate.unique then for k,v in pairs(afterGear) do if k~=slot and C_Item.GetItemInfoInstant(v.link)==C_Item.GetItemInfoInstant(candidate.link) then uncertain=true end end end
    
    local newDPS=autoDPS(afterGear,newActive,p)
-   choices[#choices+1]={slot=slot,delta=after-before,changes=changes,uncertain=uncertain,gear=afterGear,rotation=rotationDPS(ctx,afterGear,newActive),dpsDelta=oldDPS and newDPS and newDPS-oldDPS}
+   choices[#choices+1]={roleMismatch=roleFactor(p,candidate.orientation)<1,slot=slot,delta=after-before,changes=changes,uncertain=uncertain,gear=afterGear,rotation=rotationDPS(ctx,afterGear,newActive),dpsDelta=oldDPS and newDPS and newDPS-oldDPS}
   end
  end
  if #choices==0 then tooltip:AddLine(L('Kein direkt nutzbarer Platz (Waffenkombination prüfen)','No valid direct slot (check weapon combination)'),1,.7,.2); return end
@@ -516,6 +574,7 @@ local function advice(result,canNeed)
  if not c then return L('Prüfen – kein direkter Platz','Review – no direct slot'),1,.75,.2 end
  if c.uncertain then return L('Prüfen – unbekannte Effekte','Review – unscored effects'),1,.75,.2 end
  if c.delta>.05 then
+  if c.roleMismatch then return L('Prüfen – Upgrade, andere Rollen bevorzugen','Review – upgrade, prioritize other roles'),1,.75,.2 end
   if canNeed==false then return L('Upgrade – Bedarf nicht verfügbar','Upgrade – Need unavailable'),1,.75,.2 end
   return L('Bedarf – persönliches Upgrade','Need – personal upgrade'),.3,1,.3
  end
@@ -669,15 +728,18 @@ local function process(tooltip,data)
  end
  local record=itemRecord(link,lines)
  local stats=record and record.stats or readStats(lines)
- if not next(stats) then analyze(tooltip,link,lines); return end
- local rows=rank(stats,ic,sub,slot,level,required)
+ if not next(stats) and not (record and record.dps) then analyze(tooltip,link,lines); return end
+ local rows=rank(stats,ic,sub,slot,level,required,record and record.dps)
+ tooltip:AddLine(L('Item-Ausrichtung: ','Item focus: ')..orientationLabel(orientation(stats)),.7,.7,.7)
  tooltip:AddLine(L('Klasseneignung','Class suitability'),.75,.85,1)
  if #rows==0 then tooltip:AddLine(L('Keine auswertbaren Werte','No supported stats'),.65,.65,.65); analyze(tooltip,link,lines); return end
  for i=1,math.min(tooltipDetailed() and VanitasClassFitDB.count or math.min(3,VanitasClassFitDB.count),#rows) do
   local r=rows[i]; local c=r.p.class; local color=RAID_CLASS_COLORS[c] or {r=1,g=1,b=1}
   local label=(de and names[c]) or (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or c
-  tooltip:AddDoubleLine(i..'. '..label..' - '..r.p.name,string.format('%.2f',r.score),color.r,color.g,color.b,.8,.8,.8)
+  tooltip:AddDoubleLine(i..'. '..label..' - '..r.p.name,string.format('%.0f%%',r.score*100),color.r,color.g,color.b,.8,.8,.8)
+  if tooltipDetailed() then local why={}; for j=1,math.min(2,#r.contributions) do why[#why+1]=statNames[r.contributions[j].k] end; if #why>0 then tooltip:AddLine('   '..table.concat(why,' / '),.65,.65,.65) end end
  end
+ if tooltipDetailed() then local parts={}; for _,k in ipairs(keys) do if stats[k] then parts[#parts+1]=(statNames[k] or k)..': '..stats[k] end end; tooltip:AddLine((record and record.statSource or 'tooltip')..': '..table.concat(parts,', '),.65,.65,.65,true) end
  if tooltipDetailed() then tooltip:AddLine(L('Richtwert, kein BiS / DPS-Vergleich','Heuristic, not BiS / DPS comparison'),.6,.6,.6) end
  analyze(tooltip,link,lines)
 end

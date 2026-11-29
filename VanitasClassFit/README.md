@@ -3,7 +3,7 @@
 > **Dein persönlicher Ausrüstungsberater für WoW Forever.**  
 > Nicht nur das Item zählt – sondern wie es zu deinem Charakter passt.
 
-![Version](https://img.shields.io/badge/Version-0.6.1-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
+![Version](https://img.shields.io/badge/Version-0.6.2-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
 
 VanitasClassFit (VCF) ist ein eigenständiges World-of-Warcraft-Addon, das die Eignung von Gegenständen für verschiedene Klassen analysiert und persönliche Ausrüstungsempfehlungen auf Basis von Talenten, Attributen und Setboni erstellt. Es hilft dir, Loot einzuordnen, sinnvolle Upgrades zu erkennen und Schwachstellen deiner Ausrüstung zu finden.
 
@@ -35,7 +35,7 @@ VanitasClassFit (VCF) ist ein eigenständiges World-of-Warcraft-Addon, das die E
 
 Das reguläre Release enthält die automatisch beim Build generierte Datenbank. Spieler benötigen weder Python noch ein weiteres Addon. `/vcf bisinfo` zeigt Anzahl, Datum und SHA-256 der Quelle. Ein Vorschau-Build ohne Datenbank ist ausdrücklich kein vollständiges BiS-Release; alle anderen Funktionen bleiben verfügbar. Falls bereits ein kompatibles ForeverBiS installiert ist, kann die bisherige optionale Schnittstelle genutzt werden.
 
-Die Build-Pipeline befindet sich im Quellprojekt. Sie wird täglich und bei manueller Auslösung ausgeführt, importiert WoWSims-Daten, validiert sie und erstellt nur bei Erfolg ein installierbares ZIP. Ein fehlgeschlagener Lauf ersetzt kein veröffentlichtes Release. Die Veröffentlichung erfolgt als GitHub-Release bei erfolgreichem Build und geändertem Quellenhash oder Git-Commit. Die Pipeline muss im Repository ausgeführt werden; sie wurde hier nicht live ausgeführt.
+Die Build-Pipeline befindet sich im Quellprojekt. Sie wird täglich und bei manueller Auslösung ausgeführt, importiert WoWSims-Daten, validiert sie und erstellt nur bei Erfolg ein installierbares ZIP. Ein fehlgeschlagener Lauf ersetzt kein veröffentlichtes Release. Die Veröffentlichung erfolgt als GitHub-Release bei erfolgreichem Build und geändertem relevantem Addon-Inhalt (bei installiertem Versioning Patch). Die Pipeline muss im Repository ausgeführt werden; sie wurde hier nicht live ausgeführt.
 
 ### Befehle
 
@@ -75,7 +75,7 @@ Die eigene Liste nutzt Basisskalierungsdaten, Mindestlevel, bekannte Klassen-/Fr
 
 ## Installation
 
-1. Das Release-Archiv `VanitasClassFit-v0.6.1.zip` entpacken.
+1. Das Release-Archiv `VanitasClassFit-v0.6.2-db.<Datenbankversion>-<Hash>.zip` entpacken.
 2. Den enthaltenen Ordner `VanitasClassFit` in den Addon-Ordner der verwendeten WoW-Forever-Installation kopieren.
 3. Bei einem Update den bisherigen Addon-Ordner ersetzen.
 4. Spiel starten und VanitasClassFit in der Addon-Liste aktivieren. Bei laufendem Spiel `/reload` ausführen.
@@ -104,14 +104,14 @@ Nach der Installation sind die allgemeine Bewertung, der Ausrüstungsvergleich, 
 | --- | --- |
 | `/vcf talents` | Prüfen, ob die Talentverteilung erkannt wird |
 | `/vcf gear` | Ausrüstungsübersicht öffnen |
-| `/vcf all` | Alle bewertbaren geeigneten Klassen anzeigen |
+| `/vcf all` | Alle bewertbaren geeigneten Klassen in der Detailansicht anzeigen |
 | `/vcf` | Hilfe anzeigen |
 
 ## Funktionen im Detail
 
 ### 1. Klasseneignung (Class Fit)
 
-Das Addon analysiert Gegenstandswerte, Klassenbeschränkungen, Rüstungstypen und Waffenarten. Pro Klasse wird das am besten bewertete Profil angezeigt. Standardmäßig erscheinen die drei besten Klassen, mit `/vcf all` bis zu neun.
+Das Addon analysiert Gegenstandswerte, Klassenbeschränkungen, Rüstungstypen und Waffenarten. Pro Klasse wird das am besten bewertete Profil angezeigt. Standardmäßig erscheinen die drei besten Klassen, mit `/vcf all` bis zu neun in der Detailansicht.
 
 ```text
 ────────────────────────
@@ -216,32 +216,37 @@ Mit `/vcf rotation` erhältst du die DPS-Aufteilung, Schussanzahl, verbleibendes
 
 ## Tooltip-Design
 
-Seit v0.5.1 werden die Addon-Zeilen gesammelt und als gemeinsamer Block mit einer VanitasClassFit-Überschrift, Leerzeilen und horizontalen textbasierten Trennlinien eingefügt. Zahlen stehen möglichst rechts; positive Differenzen sind grün, negative rot und Warnungen orange.
+Ab v0.6.2 begrenzen zwei grafische Texturen den Addon-Block. Die Textur benötigt keine Unicode-Linienzeichen. Im kompakten Modus stehen maximal drei Klassen, das persönliche Talentprofil, der beste Ausrüstungsplatz nach Punkten, die DPS-Differenz (falls verfügbar), der BiS-Rang und die Loot-Empfehlung. Alternative Plätze erscheinen als kurze Zeilen. Setbonusänderungen und Warnungen bleiben sichtbar.
 
 | Modus | Beschreibung |
 | --- | --- |
-| Kompakt (Standard) | Wesentliche Ergebnisse, Klasseneignung, persönlicher Vergleich, DPS-Modell und Loot-Empfehlung |
-| Detailliert | Zusätzliche Berechnungsinformationen, soweit verfügbar |
+| Kompakt (Standard) | `/vcf tooltip compact`; maximal drei Klassen, kurze Alternativen |
+| Details | Shift halten oder `/vcf tooltip details`; ersetzte Items, ausführliche Slotvergleiche, Modellhinweise und BiS-Quellen |
+
+Falls der Client den offenen Tooltip beim Drücken von Shift nicht neu aufbaut, mit gedrückter Taste erneut über das Item fahren. `/vcf all` erweitert die Detailansicht auf bis zu neun Klassen; `/vcf top3` begrenzt sie auf drei. Pet-DPS erscheinen nur bei einer unterstützten Jägerrotation mit aktivem, lebendem Pet. Bei identischem Pet-DPS wird der Wert nicht wiederholt. Null-Differenzen sind neutral. Die DPS-Modelle selbst sind unverändert experimentell.
 
 ```text
-────────────────────────
 VanitasClassFit
 Klasseneignung
-1. Jäger – Treffsicherheit       92,50
+1. Jäger – Treffsicherheit
+
+Best in Slot (Richtwert) / Lv. 35
+Fernkampf / Relikt              Rang 12 / 87
 
 Deine Ausrüstung
-Profil: Tierherrschaft
+Tierherrschaft / 26 / 0 / 0
+Bester Platz (Punkte)            Fernkampf / Relikt
 Punkte                           +42,6
-DPS-Prognose (Modell)             +9,5
-Aktuell > Neu              83,7 > 93,2
-Pet-DPS (neu)                     19,6
+DPS-Prognose (Modell)             +9,5 DPS
+Gesamt-DPS                 83,7 > 93,2
+Davon Pet-DPS                     19,6
 
 Loot-Empfehlung
 Bedarf – persönliches Upgrade
-────────────────────────
+Shift halten für Details
 ```
 
-Illustratives Beispiel mit fiktiven Werten. Die tatsächliche Darstellung und Linienbreite hängen vom Client ab. Die Auswahl wird gespeichert; die Berechnungsengine wurde für dieses Designupdate nicht verändert.
+Fiktives Beispiel. Bei importierter Datenbank werden alle bewertbaren Kandidaten je Slot gerankt; das BiS-Fenster und der Dungeon Advisor zeigen weiterhin höchstens zehn Kandidaten je Slot. Der Rang bezieht sich auf das aktive Profil und den gewählten Level-/Phasenfilter, nicht auf eine vollständige DPS-Simulation. Wenn ein Item fehlt oder nicht bewertbar ist, wird dies explizit angezeigt. Bei externen ForeverBiS-Listen kann kein vollständiger Rang oder Score-Abstand errechnet werden. Ein Rang außerhalb der Top 10 wird nicht als BiS-Kandidat für Bedarf behandelt; Rang 1 bleibt lediglich ein Zusatzhinweis.
 
 ## Chatbefehle
 
@@ -250,7 +255,7 @@ Illustratives Beispiel mit fiktiven Werten. Die tatsächliche Darstellung und Li
 | `/vcf` | Hilfe |
 | `/vcf on` / `/vcf off` | Addon-Bewertung aktivieren / deaktivieren |
 | `/vcf top3` | Drei beste Klassen anzeigen |
-| `/vcf all` | Bis zu neun geeignete Klassen anzeigen |
+| `/vcf all` | Bis zu neun geeignete Klassen in der Detailansicht anzeigen |
 | `/vcf compare on` / `/vcf compare off` | Persönlichen Vergleich umschalten |
 | `/vcf profile` | Verfügbare Profile auflisten |
 | `/vcf profile 1` … `/vcf profile 4` | Manuelles Profil wählen (soweit vorhanden) |
@@ -335,7 +340,8 @@ Für eine hilfreiche Fehlermeldung `/vcf debug` aktivieren und den Fehler reprod
 
 | Version | Änderungen |
 | --- | --- |
-| **0.6.1** | Automatisierter Build, Datenbankprüfung und bisinfo |
+| **0.6.2** | Grafische Tooltip-Trennlinien, Shift-Details, bedingte DPS-Zeilen und vollständige BiS-Ränge |
+| 0.6.1 | Automatisierter Build, Datenbankprüfung und bisinfo |
 | 0.6.0 | BiS-Engine, Importer, Ranglisten, Dungeon Advisor (Datenimport erforderlich) |
 | 0.5.1 | Tooltip-Redesign mit abgegrenztem Block und zwei Anzeigemodi |
 | 0.5.0 | Jäger-Rotationsmodell, Mana- und Pet-Fokusmodell, DPS-Dokumentation |
@@ -368,5 +374,5 @@ Geplante Ideen, noch nicht Bestandteil der aktuellen Version:
 
 ---
 
-**VanitasClassFit · v0.6.1 · Alpha**  
+**VanitasClassFit · v0.6.2 · Alpha**  
 Ein unabhängiges Community-Addon für WoW Forever. Keine offizielle Zugehörigkeit zum Spielbetreiber. Eine Lizenz wurde bislang nicht festgelegt.

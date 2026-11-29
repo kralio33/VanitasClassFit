@@ -16,7 +16,7 @@ local function external(p,idx,level)
  if not phase then return end
  local rows={}; local faction=UnitFactionGroup and UnitFactionGroup('player')
  for _,s in ipairs(phase.slots or {}) do local slot=slotAlias[s.slot]; if slot then
-  rows[slot]=rows[slot] or {}; for rank,i in ipairs(s.items or {}) do if i.id and (not i.source or not i.source.faction or i.source.faction==faction) then rows[slot][#rows[slot]+1]={id=i.id,name=i.name,rank=rank,source=i.source} end end
+  rows[slot]=rows[slot] or {}; for rank,i in ipairs(s.items or {}) do if i.id and (not i.source or not i.source.faction or i.source.faction==faction) then rows[slot][#rows[slot]+1]={id=i.id,name=i.name,rank=rank,slot=slot,source=i.source} end end
  end end
  return rows,'ForeverBiS (lokal), Level '..n
 end
@@ -34,7 +34,7 @@ function B.list(p,idx,level,eligible,weighted,weaponValue)
    end
   end end
  end end
- for slot,r in pairs(rows) do table.sort(r,function(a,b) if a.score==b.score then return a.id<b.id end return a.score>b.score end); for n=#r,11,-1 do r[n]=nil end; for n,i in ipairs(r) do i.rank=n end end
+ for slot,r in pairs(rows) do table.sort(r,function(a,b) if a.score==b.score then return a.id<b.id end return a.score>b.score end); for n,i in ipairs(r) do i.rank=n; i.total=#r; i.slot=slot; i.best=r[1] end end
  return rows,'WoWSims / VCF-Score, Level '..level..', Phase <= '..mode..' / '..(db.date or '?')
 end
 function B.find(rows,id,slot)
@@ -43,5 +43,12 @@ function B.find(rows,id,slot)
  local best
  for s,r in pairs(rows) do if not slot or s==slot then for _,i in ipairs(r) do if i.id==id and (not best or i.rank<best.rank) then best=i end end end end
  return best
+end
+local itemIndex, indexedDB
+function B.getItem(id)
+ local db=VCFBiSData
+ if not db or not db.items then return end
+ if indexedDB~=db then itemIndex={}; for _,i in ipairs(db.items) do itemIndex[i.id]=i end; indexedDB=db end
+ return itemIndex[id]
 end
 function B.id(link) return type(link)=='number' and link or type(link)=='string' and tonumber(link:match('item:(%d+)')) or nil end

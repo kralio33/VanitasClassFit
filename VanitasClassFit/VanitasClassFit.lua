@@ -371,14 +371,18 @@ local function readGear()
  end end
  return gear,defs,register
 end
+local slotNames={ [1]=L('Kopf','Head'),[2]=L('Hals','Neck'),[3]=L('Schultern','Shoulders'),[5]=L('Brust','Chest'),[6]=L('Taille','Waist'),[7]=L('Beine','Legs'),[8]=L('Füße','Feet'),[9]=L('Handgelenke','Wrists'),[10]=L('Hände','Hands'),[11]=L('Ring 1','Ring 1'),[12]=L('Ring 2','Ring 2'),[13]=L('Schmuck 1','Trinket 1'),[14]=L('Schmuck 2','Trinket 2'),[15]=L('Umhang','Cloak'),[16]=L('Waffenhand','Main hand'),[17]=L('Nebenhand','Off hand'),[18]=L('Fernkampf / Relikt','Ranged / Relic')}
+local function tooltipDetailed()
+ return VanitasClassFitDB.tooltipDetails==true or (type(IsShiftKeyDown)=='function' and IsShiftKeyDown())
+end
 local function compare(tooltip,link,lines)
- local detailed=VanitasClassFitDB.tooltipDetails==true
+ local detailed=tooltipDetailed()
  if not C_TooltipInfo then return end
  local p=selectedProfile(); if not p then return end
  local candidate=itemRecord(link,lines); if not candidate or not slotMap[candidate.slot] then return end
  tooltip:AddLine(' '); tooltip:AddLine(L('Deine Ausrüstung','Your equipment'),.75,.85,1)
- tooltip:AddLine(L('Profil: ','Profile: ')..p.name,.75,.75,.75)
- if p.status then tooltip:AddLine(p.status,.75,.75,.75,true) end
+ tooltip:AddLine(p.name..(p.points and (' / '..table.concat(p.points,' / ')) or ''),.75,.75,.75)
+ if p.status and (not p.points or detailed) then tooltip:AddLine(p.status,.75,.75,.75,true) end
  if detailed and p.adjustments then tooltip:AddLine(L('Einzeltalent-Regeln (heuristisch): ','Individual talent rules (heuristic): ')..p.adjustments,.65,.65,.65) end
  local level=UnitLevel('player') or 1
  local _,_,_,_,minLevel=C_Item.GetItemInfo(link)
@@ -429,24 +433,30 @@ local function compare(tooltip,link,lines)
  for i,c in ipairs(choices) do
   local old=gear[c.slot]; local name=old and (C_Item.GetItemInfo(old.link)) or L('Leerer Platz','Empty slot')
   local color=c.delta>0 and {r=.3,g=1,b=.3} or c.delta<0 and {r=1,g=.35,b=.35} or {r=.8,g=.8,b=.8}
-  if i>1 then tooltip:AddLine(' ') end
-  if #choices>1 then tooltip:AddLine((i==1 and L('Beste Option nach Punkten','Best option by score') or L('Alternative','Alternative'))..' ('..L('Platz ','Slot ')..c.slot..')',.65,.75,.85) end
-  tooltip:AddLine(L('Ersetzt: ','Replaces: ')..(name or '?'),.75,.75,.75,true)
-  tooltip:AddDoubleLine(L('Punkte','Score'),string.format('%+.1f',c.delta),.9,.9,.9,color.r,color.g,color.b)
-  if VanitasClassFitDB.dps~=false and c.dpsDelta and (detailed or not (oldRot and c.rotation)) then
-   local d=c.dpsDelta
-   tooltip:AddDoubleLine(L('Autoangriff (Roh-DPS)','Autoattack (raw DPS)'),dpsText(d),.8,.8,.8,d<0 and 1 or .4,d<0 and .4 or 1,.4)
-  end
-  if oldRot and c.rotation then
-   local r=c.rotation; local d=r.total-oldRot.total
-   tooltip:AddDoubleLine(L('DPS-Prognose (Modell)','DPS estimate (model)'),string.format('%+.1f DPS',d),.9,.9,.9,d<0 and 1 or .4,d<0 and .4 or 1,.4)
-   tooltip:AddDoubleLine(L('Aktuell > Neu','Current > New'),string.format('%.1f > %.1f',oldRot.total,r.total),.7,.7,.7,.85,.85,.85)
-   if detailed then
-    tooltip:AddDoubleLine(L('Auto / Fähigkeiten / Pet','Auto / abilities / pet'),string.format('%.1f / %.1f / %.1f',r.auto,r.skills,r.pet),.7,.7,.7,.8,.8,.8)
-   else
-    tooltip:AddDoubleLine(L('Pet-DPS (neu)','Pet DPS (new)'),string.format('%.1f',r.pet),.7,.7,.7,.8,.8,.8)
+  local slotName=slotNames[c.slot] or tostring(c.slot)
+  local r=c.rotation; local d=oldRot and r and (r.total-oldRot.total)
+  local function deltaColor(value) return value>.005 and .3 or value<-.005 and 1 or .8, value>.005 and 1 or value<-.005 and .35 or .8, value>.005 and .3 or value<-.005 and .35 or .8 end
+  if i>1 and not detailed then
+   local value=string.format('%+.1f',c.delta)..L(' Pkt.',' pts')
+   if d then value=value..string.format(' / %+.1f DPS',d) elseif VanitasClassFitDB.dps~=false and c.dpsDelta then value=value..' / '..dpsText(c.dpsDelta) end
+   tooltip:AddDoubleLine(L('Alternative: ','Alternative: ')..slotName,value,.7,.7,.7,color.r,color.g,color.b)
+  else
+   if i>1 then tooltip:AddLine(' ') end
+   tooltip:AddDoubleLine(i==1 and L('Bester Platz (Punkte)','Best slot (score)') or L('Alternative','Alternative'),slotName,.75,.85,1,.9,.9,.9)
+   if detailed then tooltip:AddLine(L('Ersetzt: ','Replaces: ')..(name or '?'),.75,.75,.75,true) end
+   tooltip:AddDoubleLine(L('Punkte','Score'),string.format('%+.1f',c.delta),.9,.9,.9,color.r,color.g,color.b)
+   if VanitasClassFitDB.dps~=false and c.dpsDelta and (detailed or not d) then
+    local dr,dg,db=deltaColor(c.dpsDelta); tooltip:AddDoubleLine(L('Autoangriff (Roh-DPS)','Autoattack (raw DPS)'),dpsText(c.dpsDelta),.8,.8,.8,dr,dg,db)
    end
-  elseif ctx then tooltip:AddLine(L('Rotation: Waffentempo fehlt','Rotation: weapon speed missing'),1,.7,.2) end
+   if d then
+    local dr,dg,db=deltaColor(d); tooltip:AddDoubleLine(L('DPS-Prognose (Modell)','DPS estimate (model)'),string.format('%+.1f DPS',d),.9,.9,.9,dr,dg,db)
+    tooltip:AddDoubleLine(L('Gesamt-DPS','Total DPS'),string.format('%.1f > %.1f',oldRot.total,r.total),.7,.7,.7,.85,.85,.85)
+    if detailed then tooltip:AddDoubleLine(L('Auto / Fähigkeiten','Auto / abilities'),string.format('%.1f / %.1f',r.auto,r.skills),.7,.7,.7,.8,.8,.8) end
+    if ctx and ctx.petActive and (i==1 or (choices[1].rotation and math.abs(r.pet-choices[1].rotation.pet)>.005)) then
+     tooltip:AddDoubleLine(L('Davon Pet-DPS','Of which pet DPS'),string.format('%.1f',r.pet),.7,.7,.7,.8,.8,.8)
+    end
+   elseif ctx then tooltip:AddLine(L('Rotation: Waffentempo fehlt','Rotation: weapon speed missing'),1,.7,.2) end
+  end
   for k,v in pairs(gear) do if k~=c.slot and not c.gear[k] then tooltip:AddLine(L('Entfernt zusätzlich: ','Also removes: ')..(C_Item.GetItemInfo(v.link) or '?'),1,.6,.2,true) end end
   table.sort(c.changes,function(a,b) if a.lost~=b.lost then return a.lost end; return a.v.n<b.v.n end)
   for _,change in ipairs(c.changes) do local v=change.v
@@ -457,10 +467,10 @@ local function compare(tooltip,link,lines)
   elseif detailed or not VanitasClassFitDB.loot then tooltip:AddLine(c.delta>0 and L('Tendenz: Verbesserung','Estimated upgrade') or c.delta<0 and L('Tendenz: Verschlechterung','Estimated downgrade') or L('Tendenz: gleichwertig','Estimated equivalent'),color.r,color.g,color.b) end
  end
  if ctx and ctx.petPartial then tooltip:AddLine(L('Pet-Autoangriffsdaten fehlen','Pet autoattack data unavailable'),1,.7,.2) end
- if ctx and detailed then tooltip:AddLine(L('Szenario: ','Scenario: ')..(VanitasClassFitDB.fight or 60)..'s; '..ctx.count..L(' erkannte Schussarten; Pet-Skills modelliert + manueller Zusatz.',' detected shot types; modeled pet skills + manual extra.'),.6,.6,.6,true) end
+ if ctx and detailed then tooltip:AddLine(L('Szenario: ','Scenario: ')..(VanitasClassFitDB.fight or 60)..'s; '..ctx.count..L(' erkannte Schussarten.',' detected shot types.')..(ctx.petActive and L(' Pet-Skills modelliert.',' Pet skills modeled.') or ''),.6,.6,.6,true) end
  if VanitasClassFitDB.dps~=false then
-  if ctx then tooltip:AddLine(L('DPS: Modell, '..(VanitasClassFitDB.fight or 60)..'s; Pet-Skalierung und weitere Effekte fehlen.','DPS: model, '..(VanitasClassFitDB.fight or 60)..'s; pet scaling and other effects missing.'),.65,.65,.65,true) end
-  if detailed then tooltip:AddLine(L('Punkte getrennt von DPS. Roh-DPS ohne Krit, Tempo, Treffer, Pet, Skills und Procs.','Points separate from DPS. Raw DPS excludes crit, haste, hit, pets, abilities and procs.'),.6,.6,.6,true) end
+  if ctx and detailed then tooltip:AddLine(L('DPS: Modell; weitere Effekte fehlen.','DPS: model; other effects missing.')..(ctx.petActive and L(' Pet-Skalierung fehlt.',' Pet scaling missing.') or ''),.65,.65,.65,true) end
+  if detailed and (oldDPS or oldRot) then tooltip:AddLine(L('Punkte getrennt von DPS; Modell nicht vollständig.','Points separate from DPS; model incomplete.'),.6,.6,.6,true) end
  end
  return {choices=choices,before=before}
 end
@@ -477,11 +487,26 @@ local function bisRows()
 end
 local function bisItem(link,slot) local rows=bisRows(); return VCFBiS.find(rows,VCFBiS.id(link),slot) end
 local function bisTooltip(t,link)
- local i=bisItem(link); if not i then return end
- t:AddLine(' '); t:AddLine(L('Best in Slot (Richtwert)','Best in Slot (estimate)'),.75,.85,1)
- t:AddDoubleLine(L('Persönliches Profil','Personal profile'),(i.rank==1 and 'BiS / ' or '')..L('Rang ','Rank ')..i.rank,.8,.8,.8,1,.8,.2)
- if i.source and i.source.text then t:AddLine(i.source.text,.7,.7,.7,true) end
- if i.source and i.source.dropRate then t:AddLine(string.format(L('Dropchance (Quelle): %.2f%%','Drop rate (source): %.2f%%'),i.source.dropRate),.7,.7,.7) end
+ if VanitasClassFitDB.bis==false then return end
+ local rows,label=bisRows(); local i=VCFBiS.find(rows,VCFBiS.id(link))
+ local level=tonumber(VanitasClassFitDB.bisLevel) or UnitLevel('player') or 1
+ t:AddLine(' '); t:AddLine(L('Best in Slot (Richtwert)','Best in Slot (estimate)')..' / Lv. '..level,.75,.85,1)
+ if not rows then t:AddLine(L('Keine BiS-Daten geladen','No BiS data loaded'),1,.7,.2); return end
+ if not i then
+  local known=VCFBiS.getItem(VCFBiS.id(link))
+  local status=known and (known.level>level and L('Erst ab Level ','Requires level ')..known.level or L('Nicht im aktuellen Profil / Filter bewertet','Not ranked for current profile / filters')) or L('Nicht in verfügbaren Daten / Listen','Not in available data / lists')
+  t:AddLine(status,.7,.7,.7,true); return
+ end
+ local rank=(i.rank==1 and 'BiS / ' or '')..L('Rang ','Rank ')..i.rank..(i.total and (' / '..i.total) or '')
+ t:AddDoubleLine(slotNames[i.slot] or L('Persönliches Profil','Personal profile'),rank,.8,.8,.8,i.rank==1 and 1 or .8,i.rank==1 and .8 or .8,i.rank==1 and .2 or .8)
+ if tooltipDetailed() then
+  if i.best and i.best.score and i.best.score>0 then
+   t:AddDoubleLine(L('Anteil am BiS-Score','Share of BiS score'),string.format('%.1f%%',100*i.score/i.best.score),.75,.75,.75,.8,.8,.8)
+   t:AddLine(L('Bestes Item: ','Best item: ')..(C_Item.GetItemInfo(i.best.id) or i.best.name or tostring(i.best.id)),.75,.75,.75,true)
+  end
+  if i.source and i.source.text then t:AddLine(i.source.text,.7,.7,.7,true) end
+  if i.source and i.source.dropRate then t:AddLine(string.format(L('Dropchance (Quelle): %.2f%%','Drop rate (source): %.2f%%'),i.source.dropRate),.7,.7,.7) end
+ end
 end
 local silent={AddLine=function() end,AddDoubleLine=function() end}
 local function advice(result,canNeed)
@@ -535,7 +560,6 @@ local function refreshLoot()
  if not lootFrame then lootFrame=panel('VCFLootAdvisor','VanitasClassFit - Loot Advisor',410,180); lootFrame:ClearAllPoints(); lootFrame:SetPoint('CENTER',UIParent,'CENTER',310,120) end
  lootFrame:SetHeight(math.min(550,85+#lines*40)); lootFrame.body:SetText(table.concat(lines,'\n\n')..'\n\n'..L('Nur Empfehlung – Gruppenregeln beachten.','Advice only – respect group rules.')); lootFrame:Show()
 end
-local slotNames={ [1]=L('Kopf','Head'),[2]=L('Hals','Neck'),[3]=L('Schultern','Shoulders'),[5]=L('Brust','Chest'),[6]=L('Taille','Waist'),[7]=L('Beine','Legs'),[8]=L('Füße','Feet'),[9]=L('Handgelenke','Wrists'),[10]=L('Hände','Hands'),[11]=L('Ring 1','Ring 1'),[12]=L('Ring 2','Ring 2'),[13]=L('Schmuck 1','Trinket 1'),[14]=L('Schmuck 2','Trinket 2'),[15]=L('Umhang','Cloak'),[16]=L('Waffenhand','Main hand'),[17]=L('Nebenhand','Off hand'),[18]=L('Fernkampf / Relikt','Ranged / Relic')}
 local bisFrame
 local function showBis(dungeon)
  if not bisFrame then bisFrame=panel('VCFBiSWindow','VanitasClassFit - BiS / Dungeon Advisor',720,590) end
@@ -547,7 +571,8 @@ local function showBis(dungeon)
   for slot=1,18 do local r=rows[slot==12 and 11 or slot==14 and 13 or slot]; if r and #r>0 then
    total=total+1; local equipped=GetInventoryItemID('player',slot); local current=VCFBiS.find(rows,equipped,slot); if current and current.rank==1 then done=done+1 end
    if not dungeon then text[#text+1]='\n'..slotNames[slot]..' — '..(current and ('#'..current.rank) or L('Nicht in Liste','Unlisted')) end
-   for _,i in ipairs(r) do
+   for pos,i in ipairs(r) do
+    if pos>10 then break end
     local n=C_Item.GetItemInfo(i.id) or i.name or tostring(i.id); local src=i.source or {}
     if not dungeon then text[#text+1]=string.format('%d. %s%s — %s',i.rank,n,i.id==equipped and ' [E]' or '',src.text or '?') end
     if src.kind=='dungeon' and src.zone and (not current or i.rank<current.rank) then
@@ -648,14 +673,15 @@ local function process(tooltip,data)
  local rows=rank(stats,ic,sub,slot,level,required)
  tooltip:AddLine(L('Klasseneignung','Class suitability'),.75,.85,1)
  if #rows==0 then tooltip:AddLine(L('Keine auswertbaren Werte','No supported stats'),.65,.65,.65); analyze(tooltip,link,lines); return end
- for i=1,math.min(VanitasClassFitDB.count,#rows) do
+ for i=1,math.min(tooltipDetailed() and VanitasClassFitDB.count or math.min(3,VanitasClassFitDB.count),#rows) do
   local r=rows[i]; local c=r.p.class; local color=RAID_CLASS_COLORS[c] or {r=1,g=1,b=1}
   local label=(de and names[c]) or (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or c
   tooltip:AddDoubleLine(i..'. '..label..' - '..r.p.name,string.format('%.2f',r.score),color.r,color.g,color.b,.8,.8,.8)
  end
- if VanitasClassFitDB.tooltipDetails then tooltip:AddLine(L('Richtwert, kein BiS / DPS-Vergleich','Heuristic, not BiS / DPS comparison'),.6,.6,.6) end
+ if tooltipDetailed() then tooltip:AddLine(L('Richtwert, kein BiS / DPS-Vergleich','Heuristic, not BiS / DPS comparison'),.6,.6,.6) end
  analyze(tooltip,link,lines)
 end
+local displayedTooltips=setmetatable({}, {__mode='k'})
 local f=CreateFrame('Frame'); f:RegisterEvent('ADDON_LOADED'); f:SetScript('OnEvent',function(self,event,name)
  if name~='VanitasClassFit' then return end
  VanitasClassFitDB=VanitasClassFitDB or {}; if VanitasClassFitDB.enabled==nil then VanitasClassFitDB.enabled=true end
@@ -671,18 +697,27 @@ local f=CreateFrame('Frame'); f:RegisterEvent('ADDON_LOADED'); f:SetScript('OnEv
    if t.GetItem then buffer.GetItem=function() return t:GetItem() end end
    local ok,err=pcall(process,buffer,d)
    if not ok then if VanitasClassFitDB and VanitasClassFitDB.debug then print('VanitasClassFit: '..tostring(err)) end; return end
-   if #lines==0 then return end
+   if #lines==0 then displayedTooltips[t]=nil; return end
+   displayedTooltips[t]=true
    t:AddLine(' ')
-   t:AddLine('────────────────────────',.38,.48,.58)
+   t:AddLine('|TInterface\\AddOns\\VanitasClassFit\\Media\\Divider:2:180|t')
    t:AddLine('VanitasClassFit',.4,.8,1)
    for _,line in ipairs(lines) do
     if line[1] then t:AddDoubleLine(unpack(line,2)) else t:AddLine(unpack(line,2)) end
    end
-   t:AddLine('────────────────────────',.38,.48,.58)
+   if not tooltipDetailed() then t:AddLine(L('Shift halten für Details','Hold Shift for details'),.6,.6,.6) end
+   t:AddLine('|TInterface\\AddOns\\VanitasClassFit\\Media\\Divider:2:180|t')
    t:AddLine(' ')
   end)
  else print('VanitasClassFit: Tooltip API unavailable') end
  self:UnregisterEvent('ADDON_LOADED')
+ self:RegisterEvent('MODIFIER_STATE_CHANGED')
+ self:SetScript('OnEvent',function(_,_,key)
+  if key~='LSHIFT' and key~='RSHIFT' then return end
+  for t in pairs(displayedTooltips) do
+   if t:IsShown() and type(t.RefreshData)=='function' and not (t.IsForbidden and t:IsForbidden()) then pcall(t.RefreshData,t) end
+  end
+ end)
 end)
 SLASH_VANITASCLASSFIT1='/vcf'
 SlashCmdList.VANITASCLASSFIT=function(msg)

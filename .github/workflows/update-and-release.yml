@@ -1,4 +1,4 @@
-name: Build Forever database and release
+name: Build VanitasClassFit and release
 on:
   workflow_dispatch:
     inputs:
@@ -7,8 +7,6 @@ on:
         required: false
         type: string
         default: ''
-  schedule:
-    - cron: '17 3 * * *'
   push:
     branches: [main]
     tags: ['v*']
@@ -31,7 +29,8 @@ jobs:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y lua5.1
       - run: python -m unittest discover -s Tools -p test_release_state.py
-      - run: python Tools/update_bis.py
+      - run: lua5.1 Tools/test_weapon_fit.lua
+      - run: lua5.1 Tools/test_ui_cache.lua
       - run: find VanitasClassFit -name '*.lua' -print0 | xargs -0 -n1 luac5.1 -p
       - name: Compare actual addon payload with latest GitHub release
         env:
@@ -100,7 +99,9 @@ jobs:
           if [[ "$action" == new ]]; then
             release_id=$(jq -er '.release_id' "$plan")
             name="VanitasClassFit v$release_id"
-            if jq -e '.database_changed and .software_changed' "$plan" >/dev/null; then
+            if [[ "$dbhash" == none ]]; then
+              change='Addon-Update (BiS pausiert)'
+            elif jq -e '.database_changed and .software_changed' "$plan" >/dev/null; then
               change='Addon- und Datenbankupdate'
             elif jq -e '.database_changed' "$plan" >/dev/null; then
               change='BiS-Datenbankupdate (Softwareversion unverändert)'

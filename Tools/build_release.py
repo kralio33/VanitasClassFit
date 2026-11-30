@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Fail closed: never package an empty/invalid database as a release."""
+"""Build a standalone addon without obsolete BiS data."""
 import argparse, pathlib, re, zipfile, sys
 root=pathlib.Path(__file__).resolve().parents[1]
 addon=root/'VanitasClassFit'
-s=(addon/'Data/BiSData.lua').read_text()
-m=re.search(r'count=(\d+),items=\{',s)
-ids=re.findall(r'\["id"\]=(\d+)',s)
-if not m or int(m[1])<1000 or len(ids)!=int(m[1]) or len(set(ids))!=len(ids) or not re.search(r'sha256="[a-f0-9]{64}"',s):
-    sys.exit('Database missing or invalid; release blocked')
+# v0.7.1 has no BiS feature. Refuse stale legacy files in the player ZIP.
+if (addon/'Data/BiSData.lua').exists() or (addon/'BiSEngine.lua').exists():
+    sys.exit('Remove obsolete BiSData.lua and BiSEngine.lua before packaging v0.7.1')
 version=re.search(r'^## Version: (.+)$',(addon/'VanitasClassFit.toc').read_text(),re.M)[1].strip()
 p=argparse.ArgumentParser(); p.add_argument('--release-id'); args=p.parse_args()
 release_id=args.release_id or version

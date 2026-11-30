@@ -1,7 +1,7 @@
 # Drittanbieter
 
 ## WoWSims Forever
-Quelle: https://github.com/wowsims/forever (assets/database/db.json, proto/common.proto). Der Importer erzeugt eigene VCF-Daten; es werden keine WoWSims-Simulationen eingebettet. Reguläre Releases enthalten beim Build importierte Daten. Vorschau-Builds ohne Daten werden ausdrücklich gekennzeichnet.
+Quelle: https://github.com/wowsims/forever (assets/database/db.json, proto/common.proto). Der Importer erzeugt eigene VCF-Daten; es werden keine WoWSims-Simulationen eingebettet. Historische Versionen bis 0.7.0 konnten importierte Daten enthalten. Ab 0.7.1 werden keine WoWSims-Gegenstandsdaten ausgeliefert.
 
 MIT License
 
@@ -26,4 +26,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ## ForeverBiS (optional)
-https://github.com/Fragudev/addon-bis-forever — die aktuelle Lizenz ist proprietär. Kein fremder Addon-Code und keine Ranglisten werden mitgeliefert. VCF liest ausschließlich lokal vorhandene Schema-3-Daten, sofern der Nutzer das Originaladdon installiert hat. Alle Rechte verbleiben beim jeweiligen Rechteinhaber.
+https://github.com/Fragudev/addon-bis-forever — die aktuelle Lizenz ist proprietär. Kein fremder Addon-Code und keine Ranglisten werden mitgeliefert. Die frühere optionale Anbindung ist seit 0.7.1 entfernt. Alle Rechte verbleiben beim jeweiligen Rechteinhaber.

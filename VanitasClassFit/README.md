@@ -3,7 +3,7 @@
 > **Dein persönlicher Ausrüstungsberater für WoW Forever.**  
 > Nicht nur das Item zählt – sondern wie es zu deinem Charakter passt.
 
-![Version](https://img.shields.io/badge/Version-0.7.0-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
+![Version](https://img.shields.io/badge/Version-0.7.1-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
 
 VanitasClassFit (VCF) ist ein eigenständiges World-of-Warcraft-Addon, das die Eignung von Gegenständen für verschiedene Klassen analysiert und persönliche Ausrüstungsempfehlungen auf Basis von Talenten, Attributen und Setboni erstellt. Es hilft dir, Loot einzuordnen, sinnvolle Upgrades zu erkennen und Schwachstellen deiner Ausrüstung zu finden.
 
@@ -11,7 +11,7 @@ VanitasClassFit (VCF) ist ein eigenständiges World-of-Warcraft-Addon, das die E
 
 ## Inhaltsverzeichnis
 
-- [Best in Slot und Dungeon Advisor](#best-in-slot-und-dungeon-advisor)
+- [Neu in v0.7.1](#neu-in-v071)
 - [Funktionsübersicht](#funktionsübersicht)
 - [Installation](#installation)
 - [Schnellstart](#schnellstart)
@@ -27,33 +27,27 @@ VanitasClassFit (VCF) ist ein eigenständiges World-of-Warcraft-Addon, das die E
 - [Tests und Entwicklungsstand](#tests-und-entwicklungsstand)
 - [Roadmap](#roadmap)
 
-## Best in Slot und Dungeon Advisor
+## Neu in v0.7.1
 
-**Neu in 0.6.0:** VCF kann aus einer lokalen Forever-Gegenstandsdatenbank eigene Top-10-Ranglisten je Ausrüstungsplatz berechnen. Alle vorhandenen 28 Bewertungsprofile können dafür verwendet werden. Die Gewichtungen des erkannten Profils (auch Hybrid) werden übernommen. Die Ranglisten sind statische Richtwerte, keine Set- oder Rotationsoptimierung.
+### Weapon Fit Engine
 
-### Installation ohne Einrichtung
+Für physische Waffenprofile kombiniert VCF die bisherige normalisierte Attribut-/Waffenbewertung (40 %) mit Waffentyp (25 %), Tempo (15 %) und rollenspezifischen Synergien (20 %). Zauberwaffen und Attributwaffen werden weiterhin primär anhand ihrer Attribute eingeordnet. Die Regeln berücksichtigen Ein-/Zweihand, Nebenhand, den Waffentyp und das Level; bekannte Waffenspezialisierungstalente können die persönliche Bewertung beeinflussen. Allgemeine Klassenempfehlungen nutzen generische Spezialisierungsprofile, nicht die unbekannten Talente anderer Spieler. Die Werte sind Heuristiken, keine verifizierte DPS-Simulation. Levelgrenzen und Forever-spezifische Talente/Fähigkeiten sind nicht vollständig abgedeckt.
 
-Das reguläre Release enthält die automatisch beim Build generierte Datenbank. Spieler benötigen weder Python noch ein weiteres Addon. `/vcf bisinfo` zeigt Anzahl, Datum und SHA-256 der Quelle. Ein Vorschau-Build ohne Datenbank ist ausdrücklich kein vollständiges BiS-Release; alle anderen Funktionen bleiben verfügbar. Falls bereits ein kompatibles ForeverBiS installiert ist, kann die bisherige optionale Schnittstelle genutzt werden.
+- Schwanzstachel (+3 Stärke, +3 Beweglichkeit, Tempo 1,80): Schurke vor Verstärkungsschamane im Regressionstest.
+- Rute des Schlafwandlers (+11 Intelligenz, +10 Willenskraft): Zauber- und Heilerprofile bleiben vorn.
+- Shift zeigt den Grund des Waffenprofils. Persönliche Ausrüstungspunkte verwenden die Waffenpräferenz zusätzlich zum DPS-Wert, die Rotationsprognose bleibt getrennt.
 
-Die Build-Pipeline befindet sich im Quellprojekt. Sie wird täglich und bei manueller Auslösung ausgeführt, importiert WoWSims-Daten, validiert sie und erstellt nur bei Erfolg ein installierbares ZIP. Ein fehlgeschlagener Lauf ersetzt kein veröffentlichtes Release. Die Veröffentlichung erfolgt als GitHub-Release bei erfolgreichem Build und geändertem relevantem Addon-Inhalt (bei installiertem Versioning Patch). Die Pipeline muss im Repository ausgeführt werden; sie wurde hier nicht live ausgeführt.
+### Minimap und Einstellungen
 
-### Befehle
+Linksklick auf das VanitasClassFit-Symbol öffnet/schließt das Einstellungsfenster. Rechtsklick öffnet die Ausrüstungsanalyse. Linke Maustaste ziehen verschiebt das Symbol am Minimap-Rand. Das Fenster kann auch über `/vcf` bzw. `/vcf settings` geöffnet werden. `/vcf minimap on` blendet ein ausgeblendetes Symbol wieder ein. Einstellungen werden automatisch gespeichert. Im Fenster können Addon, Vergleich, Loot, DPS, automatische Talente, Tooltip-Modus und Minimap-Symbol umgeschaltet werden; Profil, Kampfzeit und Anzahl der angezeigten Klassen sind ebenfalls einstellbar. Weitere Parameter bleiben per Chatbefehl verfügbar.
 
-| Befehl | Funktion |
-|---|---|
-| `/vcf bisinfo` | Datenbankstatus und Herkunft anzeigen |
-| `/vcf bis` | BiS-Fenster mit Rang, Gegenstand, Quelle und ausgerüstetem Item |
-| `/vcf dungeons` | Instanzen mit höher platzierten Kandidaten, sortiert nach Anzahl |
-| `/vcf bis on` / `/vcf bis off` | BiS-Auswertung ein-/ausschalten |
-| `/vcf bislevel 35` | Ziellevel 35 (auch Vorschau zukünftiger Items) |
-| `/vcf bislevel auto` | Tatsächliches Charakterlevel nutzen |
-| `/vcf bisphase 1` | Eigene Daten: Phasen bis einschließlich 1, Standard |
+### Performance
 
-Im Tooltip steht der persönliche Rang innerhalb des abgegrenzten VCF-Blocks. Ein Rang-1-Kandidat ergänzt die Loot-Empfehlung, ändert aber nicht die Bedarfsentscheidung. Das Gear-Fenster zeigt vorhandene Ränge. Das BiS-Fenster zeigt den Anteil der Listenplätze, auf denen Rang 1 getragen wird (kein vollständiger BiS-Set-Fortschritt, insbesondere bei Ringen, Schmuck und Zweihandwaffen). Der Dungeon Advisor zählt höher platzierte Kandidaten, nicht garantierte Upgrades. Fundortdaten bleiben in der Sprache der Quelle, falls der Client keinen lokalisierten Itemnamen hat.
+BiS-Suche vollständig aus dem Tooltip entfernt. Kurzlebige Caches für Talentprofil, Ausrüstung, Tooltip-Zeilen und deterministische Rotationssimulationen; begrenzte Cache-Größen, Aktualisierung bei relevanten Ereignissen. Wiederholte Loot-/Gear-Refreshs werden zusammengefasst. Taschen- und Loot-Scans berechnen keine Rotationssimulation, da ihre Empfehlung auf Punkten basiert. Der erste Aufruf eines neuen Items kann weiterhin Berechnungen erfordern. Kein Live-Performance-Benchmark.
 
-### Berechnungsgrenzen
+### BiS und Dungeon Advisor pausiert
 
-Die eigene Liste nutzt Basisskalierungsdaten, Mindestlevel, bekannte Klassen-/Fraktionsbeschränkungen, die gewählte Phase und gewichtete Attribute/Waffen-DPS. Zufallssuffixe und reine PvP-Quellen werden ausgeschlossen. Spezielle Effekte, Setkombinationen, genaue Levelskalierung, Anforderungen an Beruf/Ruf und Dropchancen werden nicht vollständig berücksichtigt. Die Phase ist ein Datenfilter, keine Bestätigung, dass alle Items live erhältlich sind. Separate verifizierte Raid-/Pre-Raid-Listen und ein grafischer Level-/Spec-Selektor fehlen. Dropchancen werden nur angezeigt, wenn die lokale externe Quelle sie bereitstellt. Siehe `THIRD_PARTY.md`.
+Die früheren gewichteten Ranglisten waren keine verlässlichen Forever-BiS-Listen. Wowhead veröffentlicht Forever-Guides, aber eine unterstützte öffentliche BiS-API und eine Erlaubnis zur automatischen Übernahme konnten nicht bestätigt werden. Daher sind BiS, Dungeon Advisor, Datenbankdatei und täglicher Import vorerst entfernt. Alte BiS-Befehle geben einen Hinweis aus. Die übrigen Funktionen benötigen keine externe Datenbank. Die CI baut und veröffentlicht bei relevanten Softwareänderungen; normale Release-Namen wie `VanitasClassFit-v0.7.1.zip`. Für eine Rückkehr des BiS-Features ist eine verlässliche, rechtlich nutzbare Datenquelle notwendig.
 
 ## Funktionsübersicht
 
@@ -75,7 +69,7 @@ Die eigene Liste nutzt Basisskalierungsdaten, Mindestlevel, bekannte Klassen-/Fr
 
 ## Installation
 
-1. Das Release-Archiv `VanitasClassFit-v0.7.0-db.<Datenbankversion>-<Hash>.zip` entpacken.
+1. Das Release-Archiv `VanitasClassFit-v0.7.1.zip` entpacken.
 2. Den enthaltenen Ordner `VanitasClassFit` in den Addon-Ordner der verwendeten WoW-Forever-Installation kopieren.
 3. Bei einem Update den bisherigen Addon-Ordner ersetzen.
 4. Spiel starten und VanitasClassFit in der Addon-Liste aktivieren. Bei laufendem Spiel `/reload` ausführen.
@@ -88,7 +82,9 @@ Interface/
     └── VanitasClassFit/
         ├── VanitasClassFit.toc
         ├── VanitasClassFit.lua
+        ├── WeaponFit.lua
         ├── Rotation.lua
+        ├── Media/
         ├── README.txt
         ├── README-DPS.md
         └── README.md (optional)
@@ -105,7 +101,7 @@ Nach der Installation sind die allgemeine Bewertung, der Ausrüstungsvergleich, 
 | `/vcf talents` | Prüfen, ob die Talentverteilung erkannt wird |
 | `/vcf gear` | Ausrüstungsübersicht öffnen |
 | `/vcf all` | Alle bewertbaren geeigneten Klassen in der Detailansicht anzeigen |
-| `/vcf` | Hilfe anzeigen |
+| `/vcf` | Einstellungsfenster öffnen |
 
 ## Funktionen im Detail
 
@@ -132,7 +128,7 @@ Die Werte sind normierte heuristische Eignungswerte (0–100 %), keine Prozentwa
 - Die Item-Ausrichtung unterscheidet Zauber/Heilung, physischen Kampf, Tank und gemischte Werte. Rollenfremde Profile erhalten einen Abschlag. Waffen-DPS zählt bei der Klasseneignung nur für passende Angriffsrollen und nicht für zauberorientierte Waffen.
 - Attributgewichte werden je Attribut gegen das höchste Profilgewicht normalisiert. Unter Stufe 40 erhalten Intelligenz und Willenskraft bei Zauber- und Heilprofilen einen heuristischen Bonus. Die Stufe ist die Mindeststufe des Gegenstands (ersatzweise Charakterstufe).
 - Shift zeigt die zwei wichtigsten Attributbeiträge je Klasse sowie die ausgelesenen Werte und deren Quelle. Ein mögliches persönliches Upgrade mit rollenfremder Ausrichtung führt zu einer Prüfempfehlung statt automatisch zu Bedarf.
-- Persönliche Punkte und BiS behalten ihre separate Gewichtung; die gemeinsame Waffenbewertung berücksichtigt nun die Zauber-Ausrichtung und ignoriert reguläre Waffen-DPS bei Druiden. DPS-Rotationsformeln wurden nicht geändert. Die BiS-Datenbank bleibt unverändert.
+- Persönliche Punkte behalten ihre separate Gewichtung; die Waffenbewertung berücksichtigt die Zauber-Ausrichtung und ignoriert reguläre Waffen-DPS bei Druiden. Seit 0.7.1 ergänzt Weapon Fit die Bewertung. DPS-Rotationsformeln wurden nicht geändert.
 
 Regressionstest: Rute des Schlafwandlers (+11 Intelligenz, +10 Willenskraft, 23,75 Waffen-DPS): Priester, Druide und Magier liegen im Modell vorn, Jäger dahinter, Krieger nicht in der Empfehlung. Das ist keine verifizierte BiS-Liste.
 
@@ -227,12 +223,12 @@ Mit `/vcf rotation` erhältst du die DPS-Aufteilung, Schussanzahl, verbleibendes
 
 ## Tooltip-Design
 
-Ab v0.6.2 begrenzen zwei grafische Texturen den Addon-Block. Die Textur benötigt keine Unicode-Linienzeichen. Im kompakten Modus stehen maximal drei Klassen, das persönliche Talentprofil, der beste Ausrüstungsplatz nach Punkten, die DPS-Differenz (falls verfügbar), der BiS-Rang und die Loot-Empfehlung. Alternative Plätze erscheinen als kurze Zeilen. Setbonusänderungen und Warnungen bleiben sichtbar.
+Ab v0.6.2 begrenzen zwei grafische Texturen den Addon-Block. Die Textur benötigt keine Unicode-Linienzeichen. Im kompakten Modus stehen maximal drei Klassen, das persönliche Talentprofil, der beste Ausrüstungsplatz nach Punkten, die DPS-Differenz (falls verfügbar), und die Loot-Empfehlung. Alternative Plätze erscheinen als kurze Zeilen. Setbonusänderungen und Warnungen bleiben sichtbar.
 
 | Modus | Beschreibung |
 | --- | --- |
 | Kompakt (Standard) | `/vcf tooltip compact`; maximal drei Klassen, kurze Alternativen |
-| Details | Shift halten oder `/vcf tooltip details`; ersetzte Items, ausführliche Slotvergleiche, Modellhinweise und BiS-Quellen |
+| Details | Shift halten oder `/vcf tooltip details`; ersetzte Items, ausführliche Slotvergleiche, Modellhinweise und Waffenprofilgründe |
 
 Falls der Client den offenen Tooltip beim Drücken von Shift nicht neu aufbaut, mit gedrückter Taste erneut über das Item fahren. `/vcf all` erweitert die Detailansicht auf bis zu neun Klassen; `/vcf top3` begrenzt sie auf drei. Pet-DPS erscheinen nur bei einer unterstützten Jägerrotation mit aktivem, lebendem Pet. Bei identischem Pet-DPS wird der Wert nicht wiederholt. Null-Differenzen sind neutral. Die DPS-Modelle selbst sind unverändert experimentell.
 
@@ -240,9 +236,6 @@ Falls der Client den offenen Tooltip beim Drücken von Shift nicht neu aufbaut, 
 VanitasClassFit
 Klasseneignung
 1. Jäger – Treffsicherheit
-
-Best in Slot (Richtwert) / Lv. 35
-Fernkampf / Relikt              Rang 12 / 87
 
 Deine Ausrüstung
 Tierherrschaft / 26 / 0 / 0
@@ -257,13 +250,14 @@ Bedarf – persönliches Upgrade
 Shift halten für Details
 ```
 
-Fiktives Beispiel. Bei importierter Datenbank werden alle bewertbaren Kandidaten je Slot gerankt; das BiS-Fenster und der Dungeon Advisor zeigen weiterhin höchstens zehn Kandidaten je Slot. Der Rang bezieht sich auf das aktive Profil und den gewählten Level-/Phasenfilter, nicht auf eine vollständige DPS-Simulation. Wenn ein Item fehlt oder nicht bewertbar ist, wird dies explizit angezeigt. Bei externen ForeverBiS-Listen kann kein vollständiger Rang oder Score-Abstand errechnet werden. Ein Rang außerhalb der Top 10 wird nicht als BiS-Kandidat für Bedarf behandelt; Rang 1 bleibt lediglich ein Zusatzhinweis.
+Fiktives Beispiel. BiS-Ränge werden seit v0.7.1 nicht mehr angezeigt.
 
 ## Chatbefehle
 
 | Befehl | Beschreibung |
 | --- | --- |
-| `/vcf` | Hilfe |
+| `/vcf` / `/vcf settings` | Einstellungsfenster öffnen |
+| `/vcf minimap on` / `/vcf minimap off` | Minimap-Symbol ein-/ausblenden |
 | `/vcf on` / `/vcf off` | Addon-Bewertung aktivieren / deaktivieren |
 | `/vcf top3` | Drei beste Klassen anzeigen |
 | `/vcf all` | Bis zu neun geeignete Klassen in der Detailansicht anzeigen |
@@ -365,6 +359,8 @@ Für eine hilfreiche Fehlermeldung `/vcf debug` aktivieren und den Fehler reprod
 
 ## Tests und Entwicklungsstand
 
+Für v0.7.1: isolierte Weapon-Fit-Regressionen (inkl. Schwanzstachel und Rute des Schlafwandlers), Python-Release-Tests inklusive Migration ohne DB, Lua-Syntaxprüfung und ZIP-Integrität. Keine Messung oder UI-Prüfung im Spiel und kein echter CurseForge-Upload durchgeführt.
+
 Für 0.7.0 wurden Lua-Syntax und isolierte Tests zur Rute des Schlafwandlers, API-Priorität, Waffentempo, Rollen-Ausrichtung und Waffen ohne Attribute mit Lua 5.4 geprüft. Kein Live-Test im Forever-Client; die Gewichte und API-Abdeckung bleiben zu validieren.
 
 Laut bisheriger Release-Dokumentation wurden Lua-Syntax, ZIP-Integrität und isolierte Modelle für Setverlust, Seterhalt, Waffen-Upgrades, Mana, Pet-Uptime und DPS-Komponentensummen geprüft. Ein Live-Test im WoW-Forever-Client steht aus. In v0.6.1 werden Import und Packaging mit synthetischen Testdaten geprüft; der Live-Import war in der Erstellungsumgebung nicht möglich. Die GitHub-Pipeline wurde nicht live ausgeführt.
@@ -384,9 +380,11 @@ Geplante Ideen, noch nicht Bestandteil der aktuellen Version:
 - [ ] Dungeon- und Boss-Loot-Datenbank mit persönlichen Upgrade-Empfehlungen
 - [ ] Auktionshaus-Berater und Preis-Leistungs-Bewertung
 - [ ] Gruppenbezogene Loot-Eignung, soweit die API dies erlaubt
-- [ ] Grafische Einstellungen, Ausrüstungshistorie und modulare Architektur
+- [x] Grafische Basiseinstellungen und Minimap-Button
+- [ ] Ausrüstungshistorie und weitere modulare Architektur
+- [ ] Verifizierte und zur Weiterverbreitung geeignete Forever-BiS-Quelle
 
 ---
 
-**VanitasClassFit · v0.7.0 · Alpha**  
+**VanitasClassFit · v0.7.1 · Alpha**  
 Ein unabhängiges Community-Addon für WoW Forever. Keine offizielle Zugehörigkeit zum Spielbetreiber. Eine Lizenz wurde bislang nicht festgelegt.

@@ -103,7 +103,7 @@ def is_runtime(name):
 
 
 def payload_hash(files):
-    database = db_hash(files[DB])
+    database = db_hash(files[DB]) if DB in files else "none"
     runtime = {name: (database if name == DB else sha(normalize(name, data)))
                for name, data in files.items() if is_runtime(name)}
     return sha(canonical(runtime)), database
@@ -135,7 +135,7 @@ def read_archive(path):
             raise ValueError('Invalid previous ZIP')
         prefix = 'VanitasClassFit/'
         files = {n[len(prefix):]: z.read(n) for n in z.namelist() if n.startswith(prefix) and not n.endswith('/')}
-    if DB not in files or TOC not in files:
+    if TOC not in files:
         raise ValueError('Previous release is not a complete VanitasClassFit ZIP')
     return files
 
@@ -154,11 +154,11 @@ def plan(current, previous=None, previous_tag=None, uploaded=False, existing_cf_
         old_version = get_version(previous)
         if tuple(map(int, version.split('.'))) < tuple(map(int, old_version.split('.'))):
             raise ValueError('Refusing to publish a lower software version than the latest release')
-    db_date = get_date(previous[DB]) if previous and old_db == database else today
+    db_date = "none" if database == "none" else get_date(previous[DB]) if previous and old_db == database else today
     state = dict(software_version=version, database_date=db_date, database_hash=database,
                  content_hash=content, previous_tag=previous_tag,
                  database_changed=old_db != database, software_changed=not previous or software_hash(current) != software_hash(previous))
-    if previous and state['software_changed'] and old_version == version:
+    if previous and (state['software_changed'] or (DB in current) != (DB in previous)) and old_version == version:
         raise ValueError('Runtime files changed: manually increase ## Version in VanitasClassFit.toc before publishing')
     # A legacy release has no semantic tag. The author can explicitly adopt its manually published file.
     legacy = bool(previous_tag and re.fullmatch(r'v\d+\.\d+\.\d+-db-[a-f0-9]+-[a-f0-9]+', previous_tag))
@@ -171,7 +171,7 @@ def plan(current, previous=None, previous_tag=None, uploaded=False, existing_cf_
         elif not uploaded and legacy:
             state.update(action='legacy_pending')
     else:
-        release_id = f'{version}-db.{db_date.replace("-", "")}.{database[:10]}-{content[:12]}'
+        release_id = version if database == 'none' else f'{version}-db.{db_date.replace("-", "")}.{database[:10]}-{content[:12]}'
         state.update(action='new', release_id=release_id, tag='v'+release_id)
         if existing_cf_id:
             state['adoption_ignored'] = True
@@ -192,7 +192,7 @@ def main():
     current = read_local(a.addon)
     previous = read_archive(a.previous_zip) if a.previous_zip else None
     state = plan(current, previous, a.previous_tag, a.uploaded, a.existing_cf_id)
-    if state['action'] == 'new':
+    if state['action'] == 'new' and DB in current:
         # Keep DB date on code-only releases, and expose semantic hash instead of upstream raw JSON hash.
         path = a.addon/DB
         source = current[DB].decode('utf-8')

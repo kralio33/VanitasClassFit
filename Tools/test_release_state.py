@@ -67,4 +67,16 @@ class ReleaseTests(unittest.TestCase):
         a=plan(self.old,today='2026-11-27'); b=plan(fixture(change=True),self.old,self.new,True,today='2026-11-27')
         self.assertNotEqual(a['tag'],b['tag'])
 
+    def test_remove_bis(self):
+        current=fixture(version='0.7.1'); del current['Data/BiSData.lua']
+        x=plan(current,self.old,self.new,True)
+        self.assertEqual((x['action'],x['release_id'],x['database_hash']),('new','0.7.1','none'))
+        self.assertEqual(plan(current,current,'v0.7.1',True)['action'],'skip')
+        self.assertEqual(plan(current,current,'v0.7.1',False)['action'],'retry')
+
+    def test_no_db_requires_version_bump(self):
+        current=fixture(); del current['Data/BiSData.lua']
+        with self.assertRaisesRegex(ValueError,'manually increase'):
+            plan(current,self.old,self.new,True)
+
 if __name__=='__main__':unittest.main()

@@ -6,7 +6,8 @@ local profiles = {}
 local keys = {'str','agi','sta','int','spi','ap','sp','heal','crit','hit','haste','defense','dodge','parry','block','mp5','armor','rap'}
 local function P(c,d,e,role,weights)
  local w={}; for i,k in ipairs(keys) do w[k]=weights[i] or 0 end
- profiles[#profiles+1]={class=c,name=L(d,e),role=role,w=w}
+ local spec=1; for _,p in ipairs(profiles) do if p.class==c then spec=spec+1 end end
+ profiles[#profiles+1]={class=c,name=L(d,e),role=role,w=w,spec=spec}
 end
 P('WARRIOR','Waffen','Arms','melee',{2,1,.3,0,0,1,0,0,1.8,2,1,0,0,0,0,0,.01})
 P('WARRIOR','Furor','Fury','melee',{2,1.2,.3,0,0,1,0,0,2,2.5,1.5,0,0,0,0,0,.01})
@@ -122,7 +123,7 @@ local function eligible(p,ic,sub,slot,level,required)
  end
  return true
 end
-local function rank(stats,ic,sub,slot,level,required,dps)
+local function rank(stats,ic,sub,slot,level,required,dps,speed)
  local result,best={},{}; local o=orientation(stats)
  local maxima={}
  for _,p in ipairs(profiles) do for _,k in ipairs(keys) do maxima[k]=math.max(maxima[k] or 0,adjustedWeight(p,k,level)) end end
@@ -140,16 +141,23 @@ local function rank(stats,ic,sub,slot,level,required,dps)
    if ic==2 and dps and dps>0 and o~='magic' then
     local ranged=slot=='INVTYPE_RANGED' or slot=='INVTYPE_RANGEDRIGHT' or slot=='INVTYPE_THROWN'
     local v=dps*.5; total=total+v
-    if (ranged and p.role=='ranged') or (not ranged and (p.role=='melee' or p.role=='tank') and p.class~='DRUID') then score=score+v end
+    if (ranged and (p.role=='ranged' or (sub==19 and (p.role=='caster' or p.role=='heal')))) or (not ranged and (p.role=='melee' or p.role=='tank') and p.class~='DRUID') then score=score+v end
    end
    if total>0 then
     score=score/total*roleFactor(p,o)
+    local weaponReason
+    if ic==2 then
+     local fit,reason=VCFWeaponFit.evaluate(p,{sub=sub,slot=slot,speed=speed},level)
+     -- For stat sticks and magic weapons, attribute fit dominates rather than generic melee DPS.
+     if o~='magic' and reason~='statstick' and (p.role=='melee' or p.role=='tank' or reason=='ranged' or reason=='wand') then score=(score*.4+fit)*roleFactor(p,o) end
+     weaponReason=reason
+    end
     if ic==4 and sub>=1 and sub<=4 and slot~='INVTYPE_CLOAK' then
      local max=armor[p.class]; if level<40 and max>=3 then max=max-1 end
      if sub<max then score=score*((p.role=='heal' or p.role=='caster') and .97 or .85) end
     end
     table.sort(contributions,function(a,b) return a.v>b.v end)
-    if score>.005 and (not best[p.class] or score>best[p.class].score) then best[p.class]={p=p,score=score,contributions=contributions} end
+    if score>.005 and (not best[p.class] or score>best[p.class].score) then best[p.class]={p=p,score=score,contributions=contributions,weaponReason=weaponReason} end
    end
   end
  end
@@ -191,11 +199,13 @@ local function itemRecord(link,lines)
    end
   end
  end
- local dps, speed
+ local dps, speed, pendingSpeed
  for _,line in ipairs(base) do
   local s=clean(line.leftText or '')
   local right=clean(line.rightText or '')
   local sp=(right..' '..s):match('tempo%s*([%d]+[.,]?%d*)') or (right..' '..s):match('speed%s*([%d]+[.,]?%d*)')
+  if not sp and pendingSpeed then sp=right:match('^%s*([%d]+[.,]?%d*)%s*$') or s:match('^%s*([%d]+[.,]?%d*)%s*$') end
+  pendingSpeed=(right:match('^%s*tempo%s*$') or right:match('^%s*speed%s*$') or s:match('^%s*tempo%s*$') or s:match('^%s*speed%s*$')) and true or false
   if sp then speed=tonumber((sp:gsub(',','.'))) end
   local v=s:match('([%d]+[.,]?%d*)%s*schaden pro sekunde') or s:match('([%d]+[.,]?%d*)%s*damage per second')
   if v then dps=tonumber((v:gsub(',','.'))) end
@@ -265,7 +275,9 @@ local talentRules={
  ROGUE={['malice']={'crit',.02},['boshaftigkeit']={'crit',.02}},
  DRUID={['heart of the wild']={'sta',.02},['herz der wildnis']={'sta',.02}}
 }
-local function selectedProfile()
+local cacheEpoch,displayEpoch=0,0
+local function invalidate() cacheEpoch=cacheEpoch+1; displayEpoch=displayEpoch+1 end
+local function selectedProfileRaw()
  local _,class=UnitClass('player'); local list={}
  for _,p in ipairs(profiles) do if p.class==class then list[#list+1]=p end end
  local idx=tonumber(VanitasClassFitDB.profile) or 1
@@ -274,7 +286,7 @@ local function selectedProfile()
  if VanitasClassFitDB.auto==false then return base,list,idx end
  local ok,points,talents=pcall(readTalents)
  if not ok or not points then
-  local fallback={class=base.class,name=base.name,role=base.role,w=base.w,status=L('Talentdaten nicht verfügbar – manuelles Ersatzprofil','Talent data unavailable – manual fallback')}
+  local fallback={class=base.class,spec=base.spec,name=base.name,role=base.role,w=base.w,status=L('Talentdaten nicht verfügbar – manuelles Ersatzprofil','Talent data unavailable – manual fallback')}
   return fallback,list,idx
  end
  local total=points[1]+points[2]+points[3]; local main=1
@@ -288,18 +300,25 @@ local function selectedProfile()
   local rule=(talentRules[class] or {})[clean(t.name)]
   if rule then w[rule[1]]=w[rule[1]]*(1+rule[2]*t.rank); adjustments=adjustments+1 end
  end
- local p={class=class,name=total>0 and list[main].name or base.name,role=total>0 and list[main].role or base.role,w=w,points=points,talents=talents,adjustments=adjustments,status=L('Automatik','Automatic')..' '..table.concat(points,' / ')}
+ local p={class=class,spec=total>0 and main or idx,name=total>0 and list[main].name or base.name,role=total>0 and list[main].role or base.role,w=w,points=points,talents=talents,adjustments=adjustments,status=L('Automatik','Automatic')..' '..table.concat(points,' / ')}
  return p,list,main
+end
+local profileCache,profileEpoch,profileTime
+local function selectedProfile()
+ local now=GetTime()
+ if profileEpoch~=cacheEpoch or not profileTime or now-profileTime>5 then profileCache={selectedProfileRaw()}; profileEpoch=cacheEpoch; profileTime=now end
+ return unpack(profileCache or {})
 end
 local function weighted(stats,p)
  local v=0; for k,n in pairs(stats) do v=v+n*(p.w[k] or 0) end; return v
 end
 local function weaponValue(item,p,slot)
  if not item.dps then return 0 end
- if p.role=='ranged' and slot==18 then return item.dps*5 end
+ if p.role=='ranged' and slot==18 and item.sub~=19 then return item.dps*5 end
+ if item.sub==19 and slot==18 and (p.role=='caster' or p.role=='heal') then return item.dps*((UnitLevel('player') or 1)<40 and 2 or .8) end
  if item.ic==2 and orientation(item.stats or {})=='magic' then return 0 end
  if p.class=='DRUID' then return 0 end
- if p.role=='melee' or p.role=='tank' then if slot==16 then return item.dps*4 elseif slot==17 then return item.dps*2 end end
+ if p.role=='melee' or p.role=='tank' then local fit=VCFWeaponFit.evaluate(p,item,UnitLevel("player") or 1,slot); if slot==16 then return item.dps*4*fit/.6 elseif slot==17 then return item.dps*2*fit/.6 end end
  return 0
 end
 local function snapshot(gear,p,definitions)
@@ -394,6 +413,21 @@ local function rotationContext(gear,active,p)
  for _,t in ipairs(p.talents or {}) do local n=clean(t.name); if n=='barrage' or n=='sperrfeuer' then barrage=1+({.03,.07,.10})[math.min(3,t.rank)] elseif n=='improved arcane shot' or n=='verbesserter arkaner schuss' then arcCD=6-.3*math.min(5,t.rank) end end
  return {stats=combatStats(gear,active),weapon=gear[18],speed=speed,shot=(lo+hi)/2,rap=ap+(a or 0)+(b or 0),mana=mana,regen=type(regen)=='number' and regen or 0,crit=(safe(GetRangedCritChance) or 0)/100,hit=(safe(GetRangedHitModifier) or 0)/100,abilities=abilities,count=count,petDPS=petDPS,petAbilities=petAbilities,petActive=petActive,petPartial=petPartial,barrage=barrage,arcCD=arcCD}
 end
+local simulationCache,simulationCount={},0
+local function memoSimulation(scenario)
+ local parts={}
+ local function walk(t,prefix)
+  local k={}; for key in pairs(t) do k[#k+1]=key end
+  table.sort(k,function(a,b) return tostring(a)<tostring(b) end)
+  for _,key in ipairs(k) do local v=t[key]; local name=prefix..'/'..tostring(key); if type(v)=='table' then walk(v,name) else parts[#parts+1]=name..'='..tostring(v) end end
+ end
+ walk(scenario,''); local key=table.concat(parts,';')
+ if simulationCache[key] then return simulationCache[key] end
+ local result=VanitasClassFitRotation.simulate(scenario)
+ if simulationCount>=96 then simulationCache={}; simulationCount=0 end
+ simulationCache[key]=result; simulationCount=simulationCount+1
+ return result
+end
 local function rotationDPS(ctx,gear,active)
  if not ctx or not gear[18] or not gear[18].dps then return end
  local st=combatStats(gear,active); local function delta(k) return (st[k] or 0)-(ctx.stats[k] or 0) end
@@ -404,20 +438,27 @@ local function rotationDPS(ctx,gear,active)
  local speed=ctx.speed*newBase/baseSpeed
  local rapDelta=delta('ap')+delta('rap')+2*delta('agi')
  local raw=ctx.shot/baseSpeed+(w.dps-ctx.weapon.dps)+rapDelta/14
- local result=VanitasClassFitRotation.simulate({duration=db.fight or 60,shot=math.max(0,raw*newBase),speed=speed,rap=math.max(0,ctx.rap+rapDelta),mana=math.max(0,ctx.mana+15*delta('int')),regen=math.max(0,ctx.regen+delta('mp5')/5),crit=math.max(0,math.min(1,ctx.crit)),hit=math.max(0,math.min(1,.95+ctx.hit)),armor=(db.targetArmor or 20)/100,abilities=ctx.abilities,petDPS=ctx.petDPS,petAbilities=ctx.petAbilities,petUptime=(db.petUptime or 100)/100,barrage=ctx.barrage,arcCD=ctx.arcCD})
+ local result=memoSimulation({duration=db.fight or 60,shot=math.max(0,raw*newBase),speed=speed,rap=math.max(0,ctx.rap+rapDelta),mana=math.max(0,ctx.mana+15*delta('int')),regen=math.max(0,ctx.regen+delta('mp5')/5),crit=math.max(0,math.min(1,ctx.crit)),hit=math.max(0,math.min(1,.95+ctx.hit)),armor=(db.targetArmor or 20)/100,abilities=ctx.abilities,petDPS=ctx.petDPS,petAbilities=ctx.petAbilities,petUptime=(db.petUptime or 100)/100,barrage=ctx.barrage,arcCD=ctx.arcCD})
  return result
 end
 local function dpsText(delta)
  return string.format('%+.2f DPS',delta)
 end
+local gearCache,gearEpoch,gearTime
 local function readGear()
  local gear,defs={},{}
+ local now=GetTime()
+ if gearCache and gearEpoch==cacheEpoch and now-gearTime<5 then
+  gear=gearCache.gear
+  for id,d in pairs(gearCache.defs) do local b={}; for n,t in pairs(d.bonuses) do b[n]=t end; defs[id]={name=d.name,bonuses=b} end
+ end
  local function register(item)
   if not item.set then return end
   local d=defs[item.set] or {name=item.setName,bonuses={}}; defs[item.set]=d
   d.name=d.name or item.setName
   for n,t in pairs(item.bonuses) do d.bonuses[n]=t end
  end
+ if not next(gear) then
  for slot=1,18 do if slot~=4 then
   local equipped=GetInventoryItemLink('player',slot)
   if equipped then
@@ -427,17 +468,20 @@ local function readGear()
    gear[slot]=item; register(item)
   end
  end end
+ local copy={}; for id,d in pairs(defs) do local b={}; for n,t in pairs(d.bonuses) do b[n]=t end; copy[id]={name=d.name,bonuses=b} end
+ gearCache={gear=gear,defs=copy}; gearEpoch=cacheEpoch; gearTime=now
+ end
  return gear,defs,register
 end
 local slotNames={ [1]=L('Kopf','Head'),[2]=L('Hals','Neck'),[3]=L('Schultern','Shoulders'),[5]=L('Brust','Chest'),[6]=L('Taille','Waist'),[7]=L('Beine','Legs'),[8]=L('Füße','Feet'),[9]=L('Handgelenke','Wrists'),[10]=L('Hände','Hands'),[11]=L('Ring 1','Ring 1'),[12]=L('Ring 2','Ring 2'),[13]=L('Schmuck 1','Trinket 1'),[14]=L('Schmuck 2','Trinket 2'),[15]=L('Umhang','Cloak'),[16]=L('Waffenhand','Main hand'),[17]=L('Nebenhand','Off hand'),[18]=L('Fernkampf / Relikt','Ranged / Relic')}
 local function tooltipDetailed()
  return VanitasClassFitDB.tooltipDetails==true or (type(IsShiftKeyDown)=='function' and IsShiftKeyDown())
 end
-local function compare(tooltip,link,lines)
+local function compare(tooltip,link,lines,skipDPS,record)
  local detailed=tooltipDetailed()
  if not C_TooltipInfo then return end
  local p=selectedProfile(); if not p then return end
- local candidate=itemRecord(link,lines); if not candidate or not slotMap[candidate.slot] then return end
+ local candidate=record or itemRecord(link,lines); if not candidate or not slotMap[candidate.slot] then return end
  tooltip:AddLine(' '); tooltip:AddLine(L('Deine Ausrüstung','Your equipment'),.75,.85,1)
  tooltip:AddLine(p.name..(p.points and (' / '..table.concat(p.points,' / ')) or ''),.75,.75,.75)
  if p.status and (not p.points or detailed) then tooltip:AddLine(p.status,.75,.75,.75,true) end
@@ -450,7 +494,7 @@ local function compare(tooltip,link,lines)
  register(candidate)
  local before,oldActive,oldUnknown,oldHit,oldHitUnknown=snapshot(gear,p,defs)
  local oldDPS=autoDPS(gear,oldActive,p)
- local ctx=VanitasClassFitDB.dps~=false and rotationContext(gear,oldActive,p)
+ local ctx=not skipDPS and VanitasClassFitDB.dps~=false and rotationContext(gear,oldActive,p)
  local oldRot=rotationDPS(ctx,gear,oldActive)
  if p.class=='HUNTER' and VanitasClassFitDB.dps~=false and not oldRot then tooltip:AddLine(L('Rotationsdaten fehlen (Client-API / Waffe)','Rotation data missing (client API / weapon)'),1,.7,.2) end
  local cap=tonumber(VanitasClassFitDB.hitcap)
@@ -483,7 +527,7 @@ local function compare(tooltip,link,lines)
    if candidate.unique then for k,v in pairs(afterGear) do if k~=slot and C_Item.GetItemInfoInstant(v.link)==C_Item.GetItemInfoInstant(candidate.link) then uncertain=true end end end
    
    local newDPS=autoDPS(afterGear,newActive,p)
-   choices[#choices+1]={roleMismatch=roleFactor(p,candidate.orientation)<1,slot=slot,delta=after-before,changes=changes,uncertain=uncertain,gear=afterGear,rotation=rotationDPS(ctx,afterGear,newActive),dpsDelta=oldDPS and newDPS and newDPS-oldDPS}
+   choices[#choices+1]={roleMismatch=roleFactor(p,candidate.orientation)<1 or (candidate.ic==2 and (p.role=="melee" or p.role=="tank") and VCFWeaponFit.evaluate(p,candidate,level,slot)<.32),slot=slot,delta=after-before,changes=changes,uncertain=uncertain,gear=afterGear,rotation=rotationDPS(ctx,afterGear,newActive),dpsDelta=oldDPS and newDPS and newDPS-oldDPS}
   end
  end
  if #choices==0 then tooltip:AddLine(L('Kein direkt nutzbarer Platz (Waffenkombination prüfen)','No valid direct slot (check weapon combination)'),1,.7,.2); return end
@@ -533,39 +577,6 @@ local function compare(tooltip,link,lines)
  return {choices=choices,before=before}
 end
 
-local bisCache={}
-local function bisRows()
- if VanitasClassFitDB.bis==false then return end
- local p,_,idx=selectedProfile(); if not p then return end
- local level=tonumber(VanitasClassFitDB.bisLevel) or UnitLevel('player') or 1
- local key=tostring(UnitFactionGroup and UnitFactionGroup('player'))..':'..p.class..':'..tostring(idx)..':'..level..':'..tostring(VanitasClassFitDB.bisPhase)..':'..tostring(VCFBiSData)..':'..tostring(ForeverBiSData)
- for _,k in ipairs(keys) do key=key..':'..tostring(p.w[k]) end
- if bisCache.key~=key then local rows,label=VCFBiS.list(p,idx,level,eligible,weighted,weaponValue); bisCache={key=key,rows=rows,label=label} end
- return bisCache.rows,bisCache.label
-end
-local function bisItem(link,slot) local rows=bisRows(); return VCFBiS.find(rows,VCFBiS.id(link),slot) end
-local function bisTooltip(t,link)
- if VanitasClassFitDB.bis==false then return end
- local rows,label=bisRows(); local i=VCFBiS.find(rows,VCFBiS.id(link))
- local level=tonumber(VanitasClassFitDB.bisLevel) or UnitLevel('player') or 1
- t:AddLine(' '); t:AddLine(L('Best in Slot (Richtwert)','Best in Slot (estimate)')..' / Lv. '..level,.75,.85,1)
- if not rows then t:AddLine(L('Keine BiS-Daten geladen','No BiS data loaded'),1,.7,.2); return end
- if not i then
-  local known=VCFBiS.getItem(VCFBiS.id(link))
-  local status=known and (known.level>level and L('Erst ab Level ','Requires level ')..known.level or L('Nicht im aktuellen Profil / Filter bewertet','Not ranked for current profile / filters')) or L('Nicht in verfügbaren Daten / Listen','Not in available data / lists')
-  t:AddLine(status,.7,.7,.7,true); return
- end
- local rank=(i.rank==1 and 'BiS / ' or '')..L('Rang ','Rank ')..i.rank..(i.total and (' / '..i.total) or '')
- t:AddDoubleLine(slotNames[i.slot] or L('Persönliches Profil','Personal profile'),rank,.8,.8,.8,i.rank==1 and 1 or .8,i.rank==1 and .8 or .8,i.rank==1 and .2 or .8)
- if tooltipDetailed() then
-  if i.best and i.best.score and i.best.score>0 then
-   t:AddDoubleLine(L('Anteil am BiS-Score','Share of BiS score'),string.format('%.1f%%',100*i.score/i.best.score),.75,.75,.75,.8,.8,.8)
-   t:AddLine(L('Bestes Item: ','Best item: ')..(C_Item.GetItemInfo(i.best.id) or i.best.name or tostring(i.best.id)),.75,.75,.75,true)
-  end
-  if i.source and i.source.text then t:AddLine(i.source.text,.7,.7,.7,true) end
-  if i.source and i.source.dropRate then t:AddLine(string.format(L('Dropchance (Quelle): %.2f%%','Drop rate (source): %.2f%%'),i.source.dropRate),.7,.7,.7) end
- end
-end
 local silent={AddLine=function() end,AddDoubleLine=function() end}
 local function advice(result,canNeed)
  if not result then return L('Prüfen – Daten fehlen','Review – data missing'),1,.75,.2 end
@@ -580,13 +591,11 @@ local function advice(result,canNeed)
  end
  return L('Gier / Passen – kein Upgrade','Greed / Pass – no upgrade'),.75,.75,.75
 end
-local function analyze(tooltip,link,lines)
- bisTooltip(tooltip,link)
+local function analyze(tooltip,link,lines,record)
  if not VanitasClassFitDB.compare and not VanitasClassFitDB.loot then return end
- local r=compare(VanitasClassFitDB.compare and tooltip or silent,link,lines)
+ local r=compare(VanitasClassFitDB.compare and tooltip or silent,link,lines,false,record)
  if VanitasClassFitDB.loot then
   local label,a,b,c=advice(r)
-  local bi=bisItem(link); if bi and bi.rank==1 then label=label..L(' / BiS-Kandidat',' / BiS candidate') end
   tooltip:AddLine(' '); tooltip:AddLine(L('Loot-Empfehlung','Loot recommendation'),.75,.85,1); tooltip:AddLine(label,a,b,c,true)
  end
 end
@@ -607,10 +616,9 @@ local function refreshLoot()
  for _,id in ipairs(ids) do
   local link=safe(GetLootRollItemLink,id)
   local data=link and C_TooltipInfo and safe(C_TooltipInfo.GetHyperlink,link)
-  local result=data and safe(compare,silent,link,data.lines)
+  local result=data and safe(compare,silent,link,data.lines,true)
   local _,name,_,_,_,canNeed=safe(GetLootRollItemInfo,id)
   local label,r,g,b=advice(result,canNeed)
-  local bi=link and bisItem(link); if bi and bi.rank==1 then label=label..L(' / BiS-Kandidat',' / BiS candidate') end
   local color=string.format('|cff%02x%02x%02x',math.floor(r*255),math.floor(g*255),math.floor(b*255))
   local choice=result and result.choices and result.choices[1]
   lines[#lines+1]=(link or name or '?')..'\n'..color..label..'|r'..(choice and string.format(' (%+.1f)',choice.delta) or '')
@@ -618,31 +626,6 @@ local function refreshLoot()
  if #lines==0 then if lootFrame then lootFrame:Hide() end; return end
  if not lootFrame then lootFrame=panel('VCFLootAdvisor','VanitasClassFit - Loot Advisor',410,180); lootFrame:ClearAllPoints(); lootFrame:SetPoint('CENTER',UIParent,'CENTER',310,120) end
  lootFrame:SetHeight(math.min(550,85+#lines*40)); lootFrame.body:SetText(table.concat(lines,'\n\n')..'\n\n'..L('Nur Empfehlung – Gruppenregeln beachten.','Advice only – respect group rules.')); lootFrame:Show()
-end
-local bisFrame
-local function showBis(dungeon)
- if not bisFrame then bisFrame=panel('VCFBiSWindow','VanitasClassFit - BiS / Dungeon Advisor',720,590) end
- local rows,label=bisRows(); local text={}
- if not rows then text[1]=L('Keine BiS-Daten in diesem Build. Andere Funktionen bleiben verfügbar.','No BiS data in this build. Other features remain available.')
- else
-  text[1]=label; text[2]=L('Richtwerte, keine Setkombinationen oder garantierten Upgrades.','Estimates, not set combinations or guaranteed upgrades.')
-  local total,done=0,0; local groups={}
-  for slot=1,18 do local r=rows[slot==12 and 11 or slot==14 and 13 or slot]; if r and #r>0 then
-   total=total+1; local equipped=GetInventoryItemID('player',slot); local current=VCFBiS.find(rows,equipped,slot); if current and current.rank==1 then done=done+1 end
-   if not dungeon then text[#text+1]='\n'..slotNames[slot]..' — '..(current and ('#'..current.rank) or L('Nicht in Liste','Unlisted')) end
-   for pos,i in ipairs(r) do
-    if pos>10 then break end
-    local n=C_Item.GetItemInfo(i.id) or i.name or tostring(i.id); local src=i.source or {}
-    if not dungeon then text[#text+1]=string.format('%d. %s%s — %s',i.rank,n,i.id==equipped and ' [E]' or '',src.text or '?') end
-    if src.kind=='dungeon' and src.zone and (not current or i.rank<current.rank) then
-     local g=groups[src.zone] or {}; groups[src.zone]=g; g[i.id]=n..' (#'..i.rank..') '..(src.boss or '')
-    end
-   end
-  end end
-  if dungeon then local sorted={}; for zone,g in pairs(groups) do local list={}; for _,v in pairs(g) do list[#list+1]=v end; table.sort(list); sorted[#sorted+1]={zone=zone,list=list} end; table.sort(sorted,function(a,b) if #a.list==#b.list then return a.zone<b.zone end return #a.list>#b.list end); for _,g in ipairs(sorted) do text[#text+1]='\n'..g.zone..' ('..#g.list..')\n'..table.concat(g.list,'\n') end; if #sorted==0 then text[#text+1]=L('Keine passenden Fundorte in den Daten.','No matching sources in data.') end
-  else text[2]=text[2]..'\n'..L('Listenplätze auf Rang 1: ','Rank-1 list slots: ')..done..' / '..total end
- end
- bisFrame.body:SetText(table.concat(text,'\n')); bisFrame:Show()
 end
 local function refreshGear()
  if not gearFrame then gearFrame=panel('VCFGearAnalyzer','VanitasClassFit - Equipment Analyzer',690,565) end
@@ -662,10 +645,10 @@ local function refreshGear()
      if (ic==2 or ic==4) and slotMap[loc] then
       scanned=scanned+1
       local data=safe(C_TooltipInfo.GetHyperlink,link)
-      local result=data and safe(compare,silent,link,data.lines)
+      local result=data and safe(compare,silent,link,data.lines,true)
       if not result then missing=missing+1 end
       for _,c in ipairs(result and result.choices or {}) do
-       if not c.uncertain and c.delta>.05 and (not upgrades[c.slot] or c.delta>upgrades[c.slot].delta) then upgrades[c.slot]={delta=c.delta,link=link} end
+       if not c.uncertain and not c.roleMismatch and c.delta>.05 and (not upgrades[c.slot] or c.delta>upgrades[c.slot].delta) then upgrades[c.slot]={delta=c.delta,link=link} end
       end
      end
     end
@@ -689,25 +672,70 @@ local function refreshGear()
    if slot==17 or slot==18 then flag=L('Optional / abhängig','Optional / dependent')
    else flag=L('Leer','Empty'); color='ff7777'; priorities[#priorities+1]={slot=slot,gap=1000} end
   end
-  local bi=item and bisItem(item.link,slot); if upgrades[slot] then flag=string.format(L('Taschen-Upgrade +%.1f','Bag upgrade +%.1f'),upgrades[slot].delta)..' '..(C_Item.GetItemInfo(upgrades[slot].link) or '?'); color='77dd88'; priorities[#priorities+1]={slot=slot,gap=2000+upgrades[slot].delta} end
+  if upgrades[slot] then flag=string.format(L('Taschen-Upgrade +%.1f','Bag upgrade +%.1f'),upgrades[slot].delta)..' '..(C_Item.GetItemInfo(upgrades[slot].link) or '?'); color='77dd88'; priorities[#priorities+1]={slot=slot,gap=2000+upgrades[slot].delta} end
   if optional17 and slot==17 and not item then flag=L('Zweihandwaffe','Two-handed weapon') end
-  if bi then flag=flag..' / BiS #'..bi.rank end
   rows[#rows+1]=string.format('%s: %s  -  %s  -  %.1f  -  |cff%s%s|r',slotNames[slot],name or '—',itemLevel and ('iLvl '..itemLevel) or '—',v,color,flag)
  end end
  table.sort(priorities,function(a,b) if a.gap==b.gap then return a.slot<b.slot end return a.gap>b.gap end)
  local top={}; local marked={}; for _,v in ipairs(priorities) do if not marked[v.slot] and #top<3 then marked[v.slot]=true; top[#top+1]=slotNames[v.slot] end end
  local sets={}; for _,v in pairs(active) do sets[#sets+1]=v.name..' ('..v.n..')'..(v.known and '' or '*') end; table.sort(sets)
- gearFrame.body:SetText(p.name..' / '..(p.status or L('Manuell','Manual'))..' / '..L('Gesamtpunkte: ','Total points: ')..string.format('%.1f',score)..'\n\n'..table.concat(rows,'\n')..'\n\n'..L('Zuerst prüfen: ','Review first: ')..(#top>0 and table.concat(top,', ') or '—')..'\n'..L('Aktive Setboni: ','Active sets: ')..(#sets>0 and table.concat(sets,', ') or '—')..(unknown and L(' (Setdaten fehlen)',' (set data missing)') or '')..'\n'..L('Taschen: ','Bags: ')..scanned..L(' geprüft, ',' checked, ')..missing..L(' fehlende Daten',' missing data')..'\n'..L('* Effekt nicht bewertet. Alter = Mindeststufenabstand, kein BiS-Vergleich.','* Effect unscored. Age = required-level gap, not a BiS comparison.'))
+ gearFrame.body:SetText(p.name..' / '..(p.status or L('Manuell','Manual'))..' / '..L('Gesamtpunkte: ','Total points: ')..string.format('%.1f',score)..'\n\n'..table.concat(rows,'\n')..'\n\n'..L('Zuerst prüfen: ','Review first: ')..(#top>0 and table.concat(top,', ') or '—')..'\n'..L('Aktive Setboni: ','Active sets: ')..(#sets>0 and table.concat(sets,', ') or '—')..(unknown and L(' (Setdaten fehlen)',' (set data missing)') or '')..'\n'..L('Taschen: ','Bags: ')..scanned..L(' geprüft, ',' checked, ')..missing..L(' fehlende Daten',' missing data')..'\n'..L('* Effekt nicht bewertet. Alter = Mindeststufenabstand, keine Rangliste.','* Effect unscored. Age = required-level gap, not a ranking.'))
+end
+local settingsFrame,minimapButton
+local function positionMinimap()
+ local angle=math.rad(VanitasClassFitDB.minimapAngle or 225)
+ local radius=Minimap:GetWidth()/2+8
+ minimapButton:ClearAllPoints(); minimapButton:SetPoint('CENTER',Minimap,'CENTER',math.cos(angle)*radius,math.sin(angle)*radius)
+end
+local function showSettings()
+ if not settingsFrame then
+  local f=CreateFrame('Frame','VCFSettings',UIParent,'BackdropTemplate'); settingsFrame=f
+  f:SetSize(440,440); f:SetPoint('CENTER'); f:SetFrameStrata('DIALOG'); f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag('LeftButton'); f:SetScript('OnDragStart',f.StartMoving); f:SetScript('OnDragStop',f.StopMovingOrSizing)
+  f:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Tooltips\\UI-Tooltip-Border',edgeSize=14}); f:SetBackdropColor(.045,.06,.09,.98)
+  local title=f:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); title:SetPoint('TOPLEFT',16,-16); title:SetText('VanitasClassFit 0.7.1')
+  local close=CreateFrame('Button',nil,f,'UIPanelCloseButton'); close:SetPoint('TOPRIGHT')
+  local checks={{'enabled',L('Addon aktiv','Addon enabled'),true},{'compare',L('Ausrüstungsvergleich','Equipment comparison'),true},{'loot',L('Loot-Empfehlung','Loot advice'),true},{'dps',L('DPS-Prognose','DPS estimate'),true},{'auto',L('Automatische Talenterkennung','Automatic talents'),true},{'tooltipDetails',L('Tooltip immer detailliert','Always detailed tooltip'),false},{'minimapHidden',L('Minimap-Symbol ausblenden','Hide minimap icon'),false}}
+  f.checks={}
+  for i,o in ipairs(checks) do local k,label,default=o[1],o[2],o[3]; local b=CreateFrame('CheckButton',nil,f,'UICheckButtonTemplate'); b:SetPoint('TOPLEFT',18,-38-i*29); local text=b:CreateFontString(nil,'OVERLAY','GameFontHighlight'); text:SetPoint('LEFT',b,'RIGHT',4,0); text:SetText(label); b:SetScript('OnClick',function(self) VanitasClassFitDB[k]=not not self:GetChecked(); invalidate(); if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end; refreshLoot(); showSettings() end); f.checks[#f.checks+1]={b=b,k=k,default=default} end
+  local function button(label,x,y,fn) local b=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); b:SetSize(195,25); b:SetPoint('TOPLEFT',x,y); b:SetText(label); b:SetScript('OnClick',fn); return b end
+  button(L('Ausrüstung analysieren','Analyze gear'),18,-282,function() refreshGear(); gearFrame:Show() end)
+  button(L('Talentprofil wechseln','Cycle talent profile'),225,-282,function() local _,list=selectedProfile(); if #list==0 then return end; VanitasClassFitDB.profile=(tonumber(VanitasClassFitDB.profile) or 1)%#list+1; VanitasClassFitDB.auto=false; invalidate(); showSettings() end)
+  button(L('Kampfzeit wechseln','Cycle fight duration'),18,-315,function() local n=VanitasClassFitDB.fight or 60; VanitasClassFitDB.fight=n==30 and 60 or n==60 and 180 or 30; invalidate(); showSettings() end)
+  button(L('Top 3 / alle Klassen','Top 3 / all classes'),225,-315,function() VanitasClassFitDB.count=VanitasClassFitDB.count==3 and 9 or 3; invalidate(); showSettings() end)
+  f.status=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); f.status:SetPoint('TOPLEFT',18,-355); f.status:SetWidth(400); f.status:SetJustifyH('LEFT')
+  if UISpecialFrames then table.insert(UISpecialFrames,'VCFSettings') end
+ end
+ for _,o in ipairs(settingsFrame.checks) do local v=VanitasClassFitDB[o.k]; if v==nil then v=o.default end; o.b:SetChecked(v) end
+ local p=selectedProfile(); settingsFrame.status:SetText((p and p.name or '?')..' / '..(VanitasClassFitDB.fight or 60)..'s / '..VanitasClassFitDB.count..L(' Klassen (Details)',' classes (details)')..'\n'..L('BiS pausiert – keine verifizierte Datenquelle.','BiS paused – no verified data source.'))
+ settingsFrame:Show()
+end
+local function initMinimap()
+ if not Minimap then return end
+ local b=CreateFrame('Button','VCFMinimapButton',Minimap); minimapButton=b; b:SetSize(32,32); b:SetFrameStrata('MEDIUM'); b:SetNormalTexture('Interface\\AddOns\\VanitasClassFit\\Media\\MinimapIcon'); b:SetHighlightTexture('Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight'); b:RegisterForClicks('LeftButtonUp','RightButtonUp'); b:RegisterForDrag('LeftButton'); b:SetScript('OnClick',function(_,key) if key=='RightButton' then refreshGear(); gearFrame:Show() elseif settingsFrame and settingsFrame:IsShown() then settingsFrame:Hide() else showSettings() end end)
+ b:SetScript('OnDragStart',function(self) self:SetScript('OnUpdate',function() local x,y=GetCursorPosition(); local scale=Minimap:GetEffectiveScale(); local mx,my=Minimap:GetCenter(); local dx,dy=x/scale-mx,y/scale-my; local a=math.atan2 and math.atan2(dy,dx) or math.atan(dy/(dx==0 and .0001 or dx))+(dx<0 and math.pi or 0); VanitasClassFitDB.minimapAngle=math.deg(a); positionMinimap() end) end)
+ b:SetScript('OnDragStop',function(self) self:SetScript('OnUpdate',nil) end)
+ b:SetScript('OnEnter',function(self) GameTooltip:SetOwner(self,'ANCHOR_LEFT'); GameTooltip:AddLine('VanitasClassFit'); GameTooltip:AddLine(L('Links: Einstellungen / Rechts: Ausrüstung','Left: settings / Right: gear')); GameTooltip:Show() end); b:SetScript('OnLeave',function() GameTooltip:Hide() end)
+ positionMinimap(); b:SetShown(not VanitasClassFitDB.minimapHidden)
 end
 local events=CreateFrame('Frame')
-for _,e in ipairs({'START_LOOT_ROLL','CANCEL_LOOT_ROLL','PLAYER_EQUIPMENT_CHANGED','PLAYER_LEVEL_UP','PLAYER_TALENT_UPDATE','TRAIT_CONFIG_UPDATED','TRAIT_CONFIG_LIST_UPDATED','ACTIVE_TALENT_GROUP_CHANGED','PLAYER_SPECIALIZATION_CHANGED','GET_ITEM_INFO_RECEIVED','PLAYER_ENTERING_WORLD','BAG_UPDATE_DELAYED'}) do pcall(events.RegisterEvent,events,e) end
+local refreshPending=false
+for _,e in ipairs({'START_LOOT_ROLL','CANCEL_LOOT_ROLL','PLAYER_EQUIPMENT_CHANGED','PLAYER_LEVEL_UP','PLAYER_TALENT_UPDATE','TRAIT_CONFIG_UPDATED','TRAIT_CONFIG_LIST_UPDATED','ACTIVE_TALENT_GROUP_CHANGED','PLAYER_SPECIALIZATION_CHANGED','GET_ITEM_INFO_RECEIVED','PLAYER_ENTERING_WORLD','BAG_UPDATE_DELAYED','UNIT_PET','PLAYER_REGEN_ENABLED','SPELLS_CHANGED','UNIT_AURA'}) do pcall(events.RegisterEvent,events,e) end
 events:SetScript('OnEvent',function(_,e,id,ms)
  if not VanitasClassFitDB then return end
+ if e=='UNIT_AURA' and id~='player' and id~='pet' then return end
+ if e=='UNIT_PET' and id~='player' then return end
+ if e=='UNIT_AURA' then displayEpoch=displayEpoch+1; return end
+ if e~='GET_ITEM_INFO_RECEIVED' or not gearCache then invalidate() else displayEpoch=displayEpoch+1 end
  if e=='START_LOOT_ROLL' and id then rolls[id]=true; if C_Timer and C_Timer.After and type(ms)=='number' then C_Timer.After(ms/1000+1,function() rolls[id]=nil; refreshLoot() end) end
  elseif e=='CANCEL_LOOT_ROLL' then if id then rolls[id]=nil end
  elseif e=='PLAYER_ENTERING_WORLD' then rolls={} end
- local ok,err=pcall(function() if next(rolls) or lootFrame then refreshLoot() end; if gearFrame and gearFrame:IsShown() then refreshGear() end end)
- if not ok and VanitasClassFitDB.debug then print('VCF: '..tostring(err)) end
+ if refreshPending then return end
+ refreshPending=true
+ C_Timer.After(.25,function()
+  refreshPending=false
+  local ok,err=pcall(function() if next(rolls) or lootFrame then refreshLoot() end; if gearFrame and gearFrame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then refreshGear() end end)
+  if not ok and VanitasClassFitDB.debug then print('VCF: '..tostring(err)) end
+ end)
 end)
 local function process(tooltip,data)
  if not VanitasClassFitDB or not VanitasClassFitDB.enabled or not data or not data.id then return end
@@ -716,7 +744,7 @@ local function process(tooltip,data)
  local _,_,_,slot,_,ic,sub=C_Item.GetItemInfoInstant(link)
  if not ic or not sub or (ic~=2 and ic~=4) or slot=='' or slot=='INVTYPE_NON_EQUIP_IGNORE' or slot=='INVTYPE_BODY' or slot=='INVTYPE_TABARD' then return end
  local _,_,_,_,minLevel=C_Item.GetItemInfo(link)
- local level=(minLevel and minLevel>0) and minLevel or (UnitLevel('player') or 1)
+ local level=math.max(minLevel or 1,UnitLevel('player') or 1)
  local lines=data.lines
  if not lines or #lines==0 then return end
  local required
@@ -728,22 +756,38 @@ local function process(tooltip,data)
  end
  local record=itemRecord(link,lines)
  local stats=record and record.stats or readStats(lines)
- if not next(stats) and not (record and record.dps) then analyze(tooltip,link,lines); return end
- local rows=rank(stats,ic,sub,slot,level,required,record and record.dps)
+ if not next(stats) and not (record and record.dps) then analyze(tooltip,link,lines,record); return end
+ local rows=rank(stats,ic,sub,slot,level,required,record and record.dps,record and record.speed)
  tooltip:AddLine(L('Item-Ausrichtung: ','Item focus: ')..orientationLabel(orientation(stats)),.7,.7,.7)
  tooltip:AddLine(L('Klasseneignung','Class suitability'),.75,.85,1)
- if #rows==0 then tooltip:AddLine(L('Keine auswertbaren Werte','No supported stats'),.65,.65,.65); analyze(tooltip,link,lines); return end
+ if #rows==0 then tooltip:AddLine(L('Keine auswertbaren Werte','No supported stats'),.65,.65,.65); analyze(tooltip,link,lines,record); return end
  for i=1,math.min(tooltipDetailed() and VanitasClassFitDB.count or math.min(3,VanitasClassFitDB.count),#rows) do
   local r=rows[i]; local c=r.p.class; local color=RAID_CLASS_COLORS[c] or {r=1,g=1,b=1}
   local label=(de and names[c]) or (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or c
   tooltip:AddDoubleLine(i..'. '..label..' - '..r.p.name,string.format('%.0f%%',r.score*100),color.r,color.g,color.b,.8,.8,.8)
-  if tooltipDetailed() then local why={}; for j=1,math.min(2,#r.contributions) do why[#why+1]=statNames[r.contributions[j].k] end; if #why>0 then tooltip:AddLine('   '..table.concat(why,' / '),.65,.65,.65) end end
+  if tooltipDetailed() then local why={}; for j=1,math.min(2,#r.contributions) do why[#why+1]=statNames[r.contributions[j].k] end; if r.weaponReason then why[#why+1]=({dagger=L('Dolch-Synergie','Dagger synergy'),slow=L('Langsame Waffe bevorzugt','Slow weapon preferred'),tank=L('Tank-Waffenprofil','Tank weapon profile'),statstick=L('Attributwaffe','Stat stick'),ranged=L('Fernkampfwaffe','Ranged weapon'),wand=L('Zauberstab','Wand'),melee=L('Nahkampf','Melee')})[r.weaponReason] or r.weaponReason end; if #why>0 then tooltip:AddLine('   '..table.concat(why,' / '),.65,.65,.65) end end
  end
  if tooltipDetailed() then local parts={}; for _,k in ipairs(keys) do if stats[k] then parts[#parts+1]=(statNames[k] or k)..': '..stats[k] end end; tooltip:AddLine((record and record.statSource or 'tooltip')..': '..table.concat(parts,', '),.65,.65,.65,true) end
- if tooltipDetailed() then tooltip:AddLine(L('Richtwert, kein BiS / DPS-Vergleich','Heuristic, not BiS / DPS comparison'),.6,.6,.6) end
- analyze(tooltip,link,lines)
+ if tooltipDetailed() then tooltip:AddLine(L('Richtwert, kein DPS-Vergleich','Heuristic, not a DPS comparison'),.6,.6,.6) end
+ analyze(tooltip,link,lines,record)
 end
 local displayedTooltips=setmetatable({}, {__mode='k'})
+local tipCache,tipCount,tipEpoch={},0,-1
+local function cachedTooltip(t,d)
+ if tipEpoch~=displayEpoch then tipCache={}; tipCount=0; tipEpoch=displayEpoch end
+ local _,link=t:GetItem(); link=link or d.hyperlink or d.id
+ local parts={tostring(link),tostring(tooltipDetailed())}
+ for _,l in ipairs(d.lines or {}) do parts[#parts+1]=(l.leftText or '')..'\031'..(l.rightText or '') end
+ local key=table.concat(parts,'\030'); local now=GetTime()
+ local old=tipCache[key]; if old and now-old.time<3 then return old.lines end
+ local lines={}
+ local buffer={AddLine=function(_,...) lines[#lines+1]={false,...} end,AddDoubleLine=function(_,...) lines[#lines+1]={true,...} end,GetItem=function() return t:GetItem() end}
+ process(buffer,d)
+ if tipCount>=128 then tipCache={}; tipCount=0 end
+ tipCache[key]={time=now,lines=lines}; tipCount=tipCount+1
+ return lines
+end
+local processingTooltip=false
 local f=CreateFrame('Frame'); f:RegisterEvent('ADDON_LOADED'); f:SetScript('OnEvent',function(self,event,name)
  if name~='VanitasClassFit' then return end
  VanitasClassFitDB=VanitasClassFitDB or {}; if VanitasClassFitDB.enabled==nil then VanitasClassFitDB.enabled=true end
@@ -751,13 +795,14 @@ local f=CreateFrame('Frame'); f:RegisterEvent('ADDON_LOADED'); f:SetScript('OnEv
  if VanitasClassFitDB.loot==nil then VanitasClassFitDB.loot=true end
  if VanitasClassFitDB.compare==nil then VanitasClassFitDB.compare=true end
  VanitasClassFitDB.count=math.max(1,math.min(9,tonumber(VanitasClassFitDB.count) or 3))
+ initMinimap()
  if TooltipDataProcessor and Enum and Enum.TooltipDataType then
   TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item,function(t,d)
    if not t or (t.IsForbidden and t:IsForbidden()) or not t.AddDoubleLine then return end
-   local lines={}
-   local buffer={AddLine=function(_,...) lines[#lines+1]={false,...} end,AddDoubleLine=function(_,...) lines[#lines+1]={true,...} end}
-   if t.GetItem then buffer.GetItem=function() return t:GetItem() end end
-   local ok,err=pcall(process,buffer,d)
+   if processingTooltip or not d or not t.GetItem then return end
+   processingTooltip=true
+   local ok,lines=pcall(cachedTooltip,t,d); local err=lines
+   processingTooltip=false
    if not ok then if VanitasClassFitDB and VanitasClassFitDB.debug then print('VanitasClassFit: '..tostring(err)) end; return end
    if #lines==0 then displayedTooltips[t]=nil; return end
    displayedTooltips[t]=true
@@ -783,15 +828,11 @@ local f=CreateFrame('Frame'); f:RegisterEvent('ADDON_LOADED'); f:SetScript('OnEv
 end)
 SLASH_VANITASCLASSFIT1='/vcf'
 SlashCmdList.VANITASCLASSFIT=function(msg)
- msg=msg:lower():match('^%s*(.-)%s*$')
+ msg=msg:lower():match('^%s*(.-)%s*$'); invalidate()
+ if msg=='' or msg=='settings' or msg=='config' then showSettings(); return end
+ if msg=='minimap on' or msg=='minimap off' then VanitasClassFitDB.minimapHidden=msg=='minimap off'; if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end; return end
  if msg=='on' or msg=='off' then VanitasClassFitDB.enabled=msg=='on'; refreshLoot()
- elseif msg=='bisinfo' then
-  local db=VCFBiSData or {}; local n=#(db.items or {}); print('VCF BiS: '..n..L(' Gegenstände / ',' items / ')..(db.date or '?')); if n==0 then print(L('Keine integrierte Datenbank; Vorschau-Build.','No bundled database; preview build.')) else print('SHA256: '..(db.sha256 or '?')) end; return
- elseif msg=='bis' or msg=='dungeons' then showBis(msg=='dungeons'); return
- elseif msg=='bis on' or msg=='bis off' then VanitasClassFitDB.bis=msg=='bis on'; bisCache={}
- elseif msg=='bislevel auto' then VanitasClassFitDB.bisLevel=nil; bisCache={}
- elseif msg:match('^bislevel %d+$') then VanitasClassFitDB.bisLevel=math.max(1,math.min(60,tonumber(msg:match('%d+')))); bisCache={}
- elseif msg:match('^bisphase %d+$') then VanitasClassFitDB.bisPhase=math.max(1,math.min(20,tonumber(msg:match('%d+')))); bisCache={}
+ elseif msg:match('^bis') or msg=='dungeons' then print(L('BiS vorübergehend entfernt.','BiS temporarily removed.')); return
  elseif msg=='gear' then refreshGear(); gearFrame:Show(); return
  elseif msg=='loot on' or msg=='loot off' then VanitasClassFitDB.loot=msg=='loot on'; refreshLoot()
  elseif msg=='tooltip compact' or msg=='tooltip details' then VanitasClassFitDB.tooltipDetails=msg=='tooltip details'
@@ -817,9 +858,9 @@ SlashCmdList.VANITASCLASSFIT=function(msg)
  elseif msg=='hitcap off' then VanitasClassFitDB.hitcap=nil
  elseif msg:match('^hitcap %d+%.?%d*$') then local n=tonumber(msg:match('[%d.]+')); if n and n<=30 then VanitasClassFitDB.hitcap=n else print('Hitcap: 0-30'); return end
  elseif msg=='profile' or msg:match('^profile %d+$') then
-  local _,list=selectedProfile(); local n=tonumber(msg:match('%d+')); if n and list[n] then VanitasClassFitDB.profile=n; VanitasClassFitDB.auto=false end
+  local _,list=selectedProfile(); local n=tonumber(msg:match('%d+')); if n and list[n] then VanitasClassFitDB.profile=n; VanitasClassFitDB.auto=false; invalidate() end
   for i,p in ipairs(list) do print('/vcf profile '..i..' - '..p.name..(p==selectedProfile() and ' *' or '')) end; return
  elseif msg=='debug' then VanitasClassFitDB.debug=not VanitasClassFitDB.debug
- else print('/vcf on | off | all | top3 | compare on/off | profile [1-4] | auto | talents | hitcap [percent/off] | gear | loot on/off | dps on/off | rotation | fight [10-300] | petextra [DPS] | petuptime [0-100] | targetarmor [0-90] | talentdebug | tooltip compact/details | bis | bisinfo | dungeons | bis on/off | bislevel [1-60/auto] | bisphase [1-20] | debug'); return end
+ else print('/vcf on | off | all | top3 | compare on/off | profile [1-4] | auto | talents | hitcap [percent/off] | gear | loot on/off | dps on/off | rotation | fight [10-300] | petextra [DPS] | petuptime [0-100] | targetarmor [0-90] | talentdebug | tooltip compact/details | settings | minimap on/off | debug'); return end
  print('VanitasClassFit: '..msg)
 end

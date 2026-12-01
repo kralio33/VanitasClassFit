@@ -213,6 +213,51 @@ local function itemRecord(link,lines)
  local stats,statSource=itemStats(link,base)
  return {link=link,slot=slot,ic=ic,sub=sub,stats=stats,statSource=statSource,orientation=orientation(stats),set=(setID and setID>0 and 'id:'..setID) or (setName and 'name:'..setName),setName=setName,bonuses=bonuses,unknown=unknown,required=required,dps=dps,speed=speed,unique=unique,restricted=restricted}
 end
+-- Shared, cached class-fit adapter for the read-only Loot Inspector.
+-- Scores mean item/class suitability, NOT an equipment upgrade or loot entitlement.
+VCF_API = VCF_API or {}
+local inspectorFitCache,inspectorFitCount={},0
+function VCF_API.evaluateClass(link,class,level)
+ if not link or not class then return {status='unknown'} end
+ local _,_,_,slot,_,ic,sub=C_Item.GetItemInfoInstant(link)
+ if not slot or not ic or not sub then return {status='unknown'} end
+ if ic~=2 and ic~=4 then return {status='notgear'} end
+ if slot=='' or slot=='INVTYPE_NON_EQUIP_IGNORE' then return {status='notgear'} end
+ local safeLevel=math.max(1,tonumber(level) or tonumber(UnitLevel('player')) or 60)
+ local cacheKey=tostring(link)..'/'..class..'/'..safeLevel
+ if inspectorFitCache[cacheKey] then return inspectorFitCache[cacheKey] end
+ local data=C_TooltipInfo and C_TooltipInfo.GetHyperlink and C_TooltipInfo.GetHyperlink(link)
+ local lines=data and data.lines
+ if not lines or #lines==0 then return {status='unknown'} end
+ local record=itemRecord(link,lines)
+ local required=record and record.required
+ local allowed=false
+ for _,profile in ipairs(profiles) do
+  if profile.class==class and eligible(profile,ic,sub,slot,safeLevel,required) then allowed=true; break end
+ end
+ local result
+ if not allowed then
+  result={status='unusable',score=0,reason=L('Klasse kann diese Ausrüstungsart nicht nutzen','Class cannot use this equipment type')}
+ elseif not record then
+  result={status='unknown'}
+ elseif not next(record.stats) and not record.dps then
+  result={status='unknown'}
+ else
+  local rows=rank(record.stats,ic,sub,slot,safeLevel,required,record.dps,record.speed)
+  local best
+  for _,row in ipairs(rows) do if row.p.class==class then best=row; break end end
+  if best then
+   local reasons={}
+   for i=1,math.min(2,#best.contributions) do reasons[#reasons+1]=statNames and statNames[best.contributions[i].k] or best.contributions[i].k end
+   result={status='fit',score=math.floor(math.max(0,math.min(1,best.score))*100+.5),reason=table.concat(reasons,', '),profile=best.p.name}
+  else
+   result={status='unknown'}
+  end
+ end
+ if inspectorFitCount>=160 then inspectorFitCache={}; inspectorFitCount=0 end
+ inspectorFitCache[cacheKey]=result; inspectorFitCount=inspectorFitCount+1
+ return result
+end
 -- Read-only Forever trait adapter. No talent purchases or configuration writes.
 local function safe(fn,...)
  if type(fn)~='function' then return nil end
@@ -690,19 +735,19 @@ end
 local function showSettings()
  if not settingsFrame then
   local f=CreateFrame('Frame','VCFSettings',UIParent,'BackdropTemplate'); settingsFrame=f
-  f:SetSize(440,440); f:SetPoint('CENTER'); f:SetFrameStrata('DIALOG'); f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag('LeftButton'); f:SetScript('OnDragStart',f.StartMoving); f:SetScript('OnDragStop',f.StopMovingOrSizing)
+  f:SetSize(440,515); f:SetPoint('CENTER'); f:SetFrameStrata('DIALOG'); f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag('LeftButton'); f:SetScript('OnDragStart',f.StartMoving); f:SetScript('OnDragStop',f.StopMovingOrSizing)
   f:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Tooltips\\UI-Tooltip-Border',edgeSize=14}); f:SetBackdropColor(.045,.06,.09,.98)
-  local title=f:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); title:SetPoint('TOPLEFT',16,-16); title:SetText('VanitasClassFit 0.7.1')
+  local title=f:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); title:SetPoint('TOPLEFT',16,-16); title:SetText('VanitasClassFit 0.8.0')
   local close=CreateFrame('Button',nil,f,'UIPanelCloseButton'); close:SetPoint('TOPRIGHT')
-  local checks={{'enabled',L('Addon aktiv','Addon enabled'),true},{'compare',L('Ausrüstungsvergleich','Equipment comparison'),true},{'loot',L('Loot-Empfehlung','Loot advice'),true},{'dps',L('DPS-Prognose','DPS estimate'),true},{'auto',L('Automatische Talenterkennung','Automatic talents'),true},{'tooltipDetails',L('Tooltip immer detailliert','Always detailed tooltip'),false},{'minimapHidden',L('Minimap-Symbol ausblenden','Hide minimap icon'),false}}
+  local checks={{'enabled',L('Addon aktiv','Addon enabled'),true},{'compare',L('Ausrüstungsvergleich','Equipment comparison'),true},{'loot',L('Loot-Empfehlung','Loot advice'),true},{'dps',L('DPS-Prognose','DPS estimate'),true},{'auto',L('Automatische Talenterkennung','Automatic talents'),true},{'tooltipDetails',L('Tooltip immer detailliert','Always detailed tooltip'),false},{'minimapHidden',L('Minimap-Symbol ausblenden','Hide minimap icon'),false},{'lootInspectorEnabled',L('Live Loot Inspector','Live Loot Inspector'),true},{'lootInspectorWarnings',L('Bedarfswarnungen im Inspector','Need warnings in inspector'),true},{'lootInspectorHistory',L('Lootverlauf speichern (letzte 30)','Save loot history (last 30)'),true}}
   f.checks={}
   for i,o in ipairs(checks) do local k,label,default=o[1],o[2],o[3]; local b=CreateFrame('CheckButton',nil,f,'UICheckButtonTemplate'); b:SetPoint('TOPLEFT',18,-38-i*29); local text=b:CreateFontString(nil,'OVERLAY','GameFontHighlight'); text:SetPoint('LEFT',b,'RIGHT',4,0); text:SetText(label); b:SetScript('OnClick',function(self) VanitasClassFitDB[k]=not not self:GetChecked(); invalidate(); if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end; refreshLoot(); showSettings() end); f.checks[#f.checks+1]={b=b,k=k,default=default} end
   local function button(label,x,y,fn) local b=CreateFrame('Button',nil,f,'UIPanelButtonTemplate'); b:SetSize(195,25); b:SetPoint('TOPLEFT',x,y); b:SetText(label); b:SetScript('OnClick',fn); return b end
-  button(L('Ausrüstung analysieren','Analyze gear'),18,-282,function() refreshGear(); gearFrame:Show() end)
-  button(L('Talentprofil wechseln','Cycle talent profile'),225,-282,function() local _,list=selectedProfile(); if #list==0 then return end; VanitasClassFitDB.profile=(tonumber(VanitasClassFitDB.profile) or 1)%#list+1; VanitasClassFitDB.auto=false; invalidate(); showSettings() end)
-  button(L('Kampfzeit wechseln','Cycle fight duration'),18,-315,function() local n=VanitasClassFitDB.fight or 60; VanitasClassFitDB.fight=n==30 and 60 or n==60 and 180 or 30; invalidate(); showSettings() end)
-  button(L('Top 3 / alle Klassen','Top 3 / all classes'),225,-315,function() VanitasClassFitDB.count=VanitasClassFitDB.count==3 and 9 or 3; invalidate(); showSettings() end)
-  f.status=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); f.status:SetPoint('TOPLEFT',18,-355); f.status:SetWidth(400); f.status:SetJustifyH('LEFT')
+  button(L('Ausrüstung analysieren','Analyze gear'),18,-355,function() refreshGear(); gearFrame:Show() end)
+  button(L('Talentprofil wechseln','Cycle talent profile'),225,-355,function() local _,list=selectedProfile(); if #list==0 then return end; VanitasClassFitDB.profile=(tonumber(VanitasClassFitDB.profile) or 1)%#list+1; VanitasClassFitDB.auto=false; invalidate(); showSettings() end)
+  button(L('Kampfzeit wechseln','Cycle fight duration'),18,-388,function() local n=VanitasClassFitDB.fight or 60; VanitasClassFitDB.fight=n==30 and 60 or n==60 and 180 or 30; invalidate(); showSettings() end)
+  button(L('Top 3 / alle Klassen','Top 3 / all classes'),225,-388,function() VanitasClassFitDB.count=VanitasClassFitDB.count==3 and 9 or 3; invalidate(); showSettings() end)
+  f.status=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); f.status:SetPoint('TOPLEFT',18,-428); f.status:SetWidth(400); f.status:SetJustifyH('LEFT')
   if UISpecialFrames then table.insert(UISpecialFrames,'VCFSettings') end
  end
  for _,o in ipairs(settingsFrame.checks) do local v=VanitasClassFitDB[o.k]; if v==nil then v=o.default end; o.b:SetChecked(v) end
@@ -794,6 +839,9 @@ local f=CreateFrame('Frame'); f:RegisterEvent('ADDON_LOADED'); f:SetScript('OnEv
  if VanitasClassFitDB.auto==nil then VanitasClassFitDB.auto=true end
  if VanitasClassFitDB.loot==nil then VanitasClassFitDB.loot=true end
  if VanitasClassFitDB.compare==nil then VanitasClassFitDB.compare=true end
+ if VanitasClassFitDB.lootInspectorEnabled==nil then VanitasClassFitDB.lootInspectorEnabled=true end
+ if VanitasClassFitDB.lootInspectorWarnings==nil then VanitasClassFitDB.lootInspectorWarnings=true end
+ if VanitasClassFitDB.lootInspectorHistory==nil then VanitasClassFitDB.lootInspectorHistory=true end
  VanitasClassFitDB.count=math.max(1,math.min(9,tonumber(VanitasClassFitDB.count) or 3))
  initMinimap()
  if TooltipDataProcessor and Enum and Enum.TooltipDataType then
@@ -830,6 +878,79 @@ SLASH_VANITASCLASSFIT1='/vcf'
 SlashCmdList.VANITASCLASSFIT=function(msg)
  msg=msg:lower():match('^%s*(.-)%s*$'); invalidate()
  if msg=='' or msg=='settings' or msg=='config' then showSettings(); return end
+ if msg=='loottest' then if VCF_LootInspector then VCF_LootInspector.ToggleDemo() end; return end
+ if msg=='lootinspect history' then if VCF_LootInspector then VCF_LootInspector.ShowHistory() end; return end
+ if msg=='lootinspect on' or msg=='lootinspect off' then VanitasClassFitDB.lootInspectorEnabled=msg=='lootinspect on'; if VCF_LootInspector then VCF_LootInspector.Refresh() end; return end
+ if msg:match('^lootinspect scale ') then local n=tonumber(msg:match('([%d%.]+) VanitasClassFitDB.minimapHidden=msg=='minimap off'; if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end; return end
+ if msg=='on' or msg=='off' then VanitasClassFitDB.enabled=msg=='on'; refreshLoot()
+ elseif msg:match('^bis') or msg=='dungeons' then print(L('BiS vorübergehend entfernt.','BiS temporarily removed.')); return
+ elseif msg=='gear' then refreshGear(); gearFrame:Show(); return
+ elseif msg=='loot on' or msg=='loot off' then VanitasClassFitDB.loot=msg=='loot on'; refreshLoot()
+ elseif msg=='tooltip compact' or msg=='tooltip details' then VanitasClassFitDB.tooltipDetails=msg=='tooltip details'
+ elseif msg=='all' then VanitasClassFitDB.count=9
+ elseif msg=='top3' then VanitasClassFitDB.count=3
+ elseif msg=='compare on' or msg=='compare off' then VanitasClassFitDB.compare=msg=='compare on'
+ elseif msg=='auto' or msg=='profile auto' then VanitasClassFitDB.auto=true
+ elseif msg=='dps on' or msg=='dps off' then VanitasClassFitDB.dps=msg=='dps on'
+ elseif msg=='rotation' then
+  local p=selectedProfile(); local g,defs=readGear(); if not p or not g then print('VCF: Daten fehlen'); return end
+  local _,act=snapshot(g,p,defs); local ctx=rotationContext(g,act,p); local r=rotationDPS(ctx,g,act)
+  if not r then print('VCF: Rotationsdaten fehlen / nur Hunter'); return end
+  print(string.format('VCF: DPS %.1f (Auto %.1f / Skills %.1f / Pet %.1f)',r.total,r.auto,r.skills,r.pet))
+  for k,v in pairs(r.casts) do print(k..': '..v) end; print('Mana: '..math.floor(r.mana)..'; erkannte Skills: '..ctx.count..'; Pet-Skills: '..#ctx.petAbilities); return
+ elseif msg:match('^fight %d+$') then VanitasClassFitDB.fight=math.max(10,math.min(300,tonumber(msg:match('%d+'))))
+ elseif msg:match('^petextra %d+%.?%d*$') then VanitasClassFitDB.petExtra=math.min(10000,tonumber(msg:match('[%d.]+')))
+ elseif msg:match('^petuptime %d+$') then VanitasClassFitDB.petUptime=math.min(100,tonumber(msg:match('%d+')))
+ elseif msg:match('^targetarmor %d+$') then VanitasClassFitDB.targetArmor=math.min(90,tonumber(msg:match('%d+')))
+ elseif msg=='talents' or msg=='talentdebug' then
+  local ok,points,talents=pcall(readTalents); if not ok or not points then print(L('Talentdaten nicht verfügbar: ','Talent data unavailable: ')..(ok and talentDiagnostic or tostring(points))); return end
+  print('VCF: '..talentDiagnostic)
+  print('VanitasClassFit: '..table.concat(points,' / ')); for _,t in ipairs(talents) do print(t.pane..': '..t.name..' ('..t.rank..')') end; return
+ elseif msg=='hitcap off' then VanitasClassFitDB.hitcap=nil
+ elseif msg:match('^hitcap %d+%.?%d*$') then local n=tonumber(msg:match('[%d.]+')); if n and n<=30 then VanitasClassFitDB.hitcap=n else print('Hitcap: 0-30'); return end
+ elseif msg=='profile' or msg:match('^profile %d+$') then
+  local _,list=selectedProfile(); local n=tonumber(msg:match('%d+')); if n and list[n] then VanitasClassFitDB.profile=n; VanitasClassFitDB.auto=false; invalidate() end
+  for i,p in ipairs(list) do print('/vcf profile '..i..' - '..p.name..(p==selectedProfile() and ' *' or '')) end; return
+ elseif msg=='debug' then VanitasClassFitDB.debug=not VanitasClassFitDB.debug
+ else print('/vcf on | off | all | top3 | compare on/off | profile [1-4] | auto | talents | hitcap [percent/off] | gear | loot on/off | lootinspect on/off/history/scale [0.65-1.5]/threshold [1-79] | loottest | dps on/off | rotation | fight [10-300] | petextra [DPS] | petuptime [0-100] | targetarmor [0-90] | talentdebug | tooltip compact/details | settings | minimap on/off | debug'); return end
+ print('VanitasClassFit: '..msg)
+end
+)); if not n then return end; VanitasClassFitDB.lootInspectorScale=math.max(.65,math.min(1.5,n)); if VCF_LootInspector then VCF_LootInspector.Refresh() end; return end
+ if msg:match('^lootinspect threshold ') then local n=tonumber(msg:match('(%d+) VanitasClassFitDB.minimapHidden=msg=='minimap off'; if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end; return end
+ if msg=='on' or msg=='off' then VanitasClassFitDB.enabled=msg=='on'; refreshLoot()
+ elseif msg:match('^bis') or msg=='dungeons' then print(L('BiS vorübergehend entfernt.','BiS temporarily removed.')); return
+ elseif msg=='gear' then refreshGear(); gearFrame:Show(); return
+ elseif msg=='loot on' or msg=='loot off' then VanitasClassFitDB.loot=msg=='loot on'; refreshLoot()
+ elseif msg=='tooltip compact' or msg=='tooltip details' then VanitasClassFitDB.tooltipDetails=msg=='tooltip details'
+ elseif msg=='all' then VanitasClassFitDB.count=9
+ elseif msg=='top3' then VanitasClassFitDB.count=3
+ elseif msg=='compare on' or msg=='compare off' then VanitasClassFitDB.compare=msg=='compare on'
+ elseif msg=='auto' or msg=='profile auto' then VanitasClassFitDB.auto=true
+ elseif msg=='dps on' or msg=='dps off' then VanitasClassFitDB.dps=msg=='dps on'
+ elseif msg=='rotation' then
+  local p=selectedProfile(); local g,defs=readGear(); if not p or not g then print('VCF: Daten fehlen'); return end
+  local _,act=snapshot(g,p,defs); local ctx=rotationContext(g,act,p); local r=rotationDPS(ctx,g,act)
+  if not r then print('VCF: Rotationsdaten fehlen / nur Hunter'); return end
+  print(string.format('VCF: DPS %.1f (Auto %.1f / Skills %.1f / Pet %.1f)',r.total,r.auto,r.skills,r.pet))
+  for k,v in pairs(r.casts) do print(k..': '..v) end; print('Mana: '..math.floor(r.mana)..'; erkannte Skills: '..ctx.count..'; Pet-Skills: '..#ctx.petAbilities); return
+ elseif msg:match('^fight %d+$') then VanitasClassFitDB.fight=math.max(10,math.min(300,tonumber(msg:match('%d+'))))
+ elseif msg:match('^petextra %d+%.?%d*$') then VanitasClassFitDB.petExtra=math.min(10000,tonumber(msg:match('[%d.]+')))
+ elseif msg:match('^petuptime %d+$') then VanitasClassFitDB.petUptime=math.min(100,tonumber(msg:match('%d+')))
+ elseif msg:match('^targetarmor %d+$') then VanitasClassFitDB.targetArmor=math.min(90,tonumber(msg:match('%d+')))
+ elseif msg=='talents' or msg=='talentdebug' then
+  local ok,points,talents=pcall(readTalents); if not ok or not points then print(L('Talentdaten nicht verfügbar: ','Talent data unavailable: ')..(ok and talentDiagnostic or tostring(points))); return end
+  print('VCF: '..talentDiagnostic)
+  print('VanitasClassFit: '..table.concat(points,' / ')); for _,t in ipairs(talents) do print(t.pane..': '..t.name..' ('..t.rank..')') end; return
+ elseif msg=='hitcap off' then VanitasClassFitDB.hitcap=nil
+ elseif msg:match('^hitcap %d+%.?%d*$') then local n=tonumber(msg:match('[%d.]+')); if n and n<=30 then VanitasClassFitDB.hitcap=n else print('Hitcap: 0-30'); return end
+ elseif msg=='profile' or msg:match('^profile %d+$') then
+  local _,list=selectedProfile(); local n=tonumber(msg:match('%d+')); if n and list[n] then VanitasClassFitDB.profile=n; VanitasClassFitDB.auto=false; invalidate() end
+  for i,p in ipairs(list) do print('/vcf profile '..i..' - '..p.name..(p==selectedProfile() and ' *' or '')) end; return
+ elseif msg=='debug' then VanitasClassFitDB.debug=not VanitasClassFitDB.debug
+ else print('/vcf on | off | all | top3 | compare on/off | profile [1-4] | auto | talents | hitcap [percent/off] | gear | loot on/off | dps on/off | rotation | fight [10-300] | petextra [DPS] | petuptime [0-100] | targetarmor [0-90] | talentdebug | tooltip compact/details | settings | minimap on/off | debug'); return end
+ print('VanitasClassFit: '..msg)
+end
+)); if not n then return end; VanitasClassFitDB.lootInspectorThreshold=math.max(1,math.min(79,n)); if VCF_LootInspector then VCF_LootInspector.Refresh() end; return end
  if msg=='minimap on' or msg=='minimap off' then VanitasClassFitDB.minimapHidden=msg=='minimap off'; if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end; return end
  if msg=='on' or msg=='off' then VanitasClassFitDB.enabled=msg=='on'; refreshLoot()
  elseif msg:match('^bis') or msg=='dungeons' then print(L('BiS vorübergehend entfernt.','BiS temporarily removed.')); return

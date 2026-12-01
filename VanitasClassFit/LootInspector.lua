@@ -33,6 +33,7 @@ local display
 local demo=false
 local history={}
 local lastPersist={}
+local ignored={}
 local lastTick=0
 local function options() return VanitasClassFitDB or {} end
 local function label(state)
@@ -117,9 +118,12 @@ local function modernRead()
       local link=full.itemHyperlink or full.itemLink or drop.itemHyperlink
       local id='new:'..tostring(encID)..':'..tostring(key)
       -- Only track new events after logging in, not a backlog of old encounters.
-      local seen=entries[id]
-      if seen or not LI.ready then
+      if LI.ready then ignored[id]=true end
+      if not ignored[id] then
        add(id,link,65)
+       for oldID,old in pairs(entries) do
+        if oldID:match('^roll:') and old.link and old.link==link then old.untilTime=0 end
+       end
        local item=entries[id]
        if link then item.link=link end
        item.finished=full.allPassed or full.winner~=nil or false
@@ -346,8 +350,8 @@ for _,name in ipairs({'START_LOOT_ROLL','CANCEL_LOOT_ROLL','LOOT_HISTORY_UPDATE_
 end
 events:SetScript('OnEvent',function(_,event,id,ms)
  if demo then return end
- if event=='PLAYER_ENTERING_WORLD' then entries={};order={};lastPersist={}; LI.ready=true
- elseif event=='LOOT_HISTORY_CLEAR_HISTORY' then entries={};order={};lastPersist={}
+ if event=='PLAYER_ENTERING_WORLD' then entries={};order={};lastPersist={};ignored={}; LI.ready=true
+ elseif event=='LOOT_HISTORY_CLEAR_HISTORY' then entries={};order={};lastPersist={};ignored={}
  elseif event=='START_LOOT_ROLL' and id then
   local link=call(GetLootRollItemLink,id)
   add('roll:'..tostring(id),link,tonumber(ms) and ms/1000+3 or 65)

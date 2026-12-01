@@ -124,7 +124,7 @@ local function modernRead()
        if link then item.link=link end
        item.finished=full.allPassed or full.winner~=nil or false
        if full.winner and full.winner.playerName then item.winner=full.winner.playerName end
-       local rolls=full.rolls or full.players or full.playerRolls
+       local rolls=full.rollInfos or full.rolls or full.players or full.playerRolls
        if type(rolls)=='table' then
         local people={}
         for _,raw in pairs(rolls) do
@@ -149,18 +149,19 @@ local function legacyRead()
  local n=call(api.GetNumItems)
  if type(n)~='number' then return end
  for i=1,math.min(30,n) do
-  local itemIdx,_,_,_,_,numPlayers,_,_,_,_,link=call(api.GetItem,i)
+  local rollID,link,numPlayers,isDone,winnerIdx=call(api.GetItem,i)
   local id='old:'..i
-  if itemIdx or link then
+  if rollID or link then
    add(id,link,65)
    local item=entries[id]
+   item.finished=item.finished or isDone or false
    if type(api.GetPlayerInfo)=='function' and type(numPlayers)=='number' then
     for j=1,math.min(numPlayers,40) do
      local name,cls,choice,roll,isWinner=call(api.GetPlayerInfo,i,j)
      if name then
       local _,lvl=nameClass(name)
       item.players[name]={name=name,class=cls,level=lvl,choice=stateFromValue(choice),roll=roll,winner=isWinner}
-      if isWinner then item.winner=name; item.finished=true end
+      if isWinner or (winnerIdx and winnerIdx==j) then item.winner=name; item.finished=true end
      end
     end
    end

@@ -49,6 +49,8 @@ BiS-Suche vollständig aus dem Tooltip entfernt. Kurzlebige Caches für Talentpr
 
 Die früheren gewichteten Ranglisten waren keine verlässlichen Forever-BiS-Listen. Wowhead veröffentlicht Forever-Guides, aber eine unterstützte öffentliche BiS-API und eine Erlaubnis zur automatischen Übernahme konnten nicht bestätigt werden. Daher sind BiS, Dungeon Advisor, Datenbankdatei und täglicher Import vorerst entfernt. Alte BiS-Befehle geben einen Hinweis aus. Die übrigen Funktionen benötigen keine externe Datenbank. Die CI baut und veröffentlicht bei relevanten Softwareänderungen; normale Release-Namen wie `VanitasClassFit-v0.7.1.zip`. Für eine Rückkehr des BiS-Features ist eine verlässliche, rechtlich nutzbare Datenquelle notwendig.
 
+**Neu in Version 0.8.0:** Live Loot Inspector mit Gruppen-Würfelentscheidungen, Klassenfit-Wertung und Testmodus. Details: [LOOT-INSPECTOR.md](LOOT-INSPECTOR.md).
+
 ## Funktionsübersicht
 
 | Funktion | Beschreibung |

@@ -216,6 +216,7 @@ end
 -- Shared, cached class-fit adapter for the read-only Loot Inspector.
 -- Scores mean item/class suitability, NOT an equipment upgrade or loot entitlement.
 VCF_API = VCF_API or {}
+local inspectorStatLabels={str=L('Stärke','Strength'),agi=L('Beweglichkeit','Agility'),int=L('Intelligenz','Intellect'),spi=L('Willenskraft','Spirit'),sta=L('Ausdauer','Stamina'),ap=L('Angriffskraft','Attack power'),rap=L('Fernkampfangriffskraft','Ranged AP'),sp=L('Zaubermacht','Spell power'),heal=L('Heilung','Healing'),crit=L('Kritisch','Critical strike'),hit=L('Treffer','Hit'),haste=L('Tempo','Haste'),defense=L('Verteidigung','Defense'),dodge=L('Ausweichen','Dodge'),parry=L('Parieren','Parry'),block=L('Block','Block'),mp5='MP5',armor=L('Rüstung','Armor')}
 local inspectorFitCache,inspectorFitCount={},0
 function VCF_API.evaluateClass(link,class,level)
  if not link or not class then return {status='unknown'} end
@@ -248,7 +249,7 @@ function VCF_API.evaluateClass(link,class,level)
   for _,row in ipairs(rows) do if row.p.class==class then best=row; break end end
   if best then
    local reasons={}
-   for i=1,math.min(2,#best.contributions) do reasons[#reasons+1]=statNames and statNames[best.contributions[i].k] or best.contributions[i].k end
+   for i=1,math.min(2,#best.contributions) do reasons[#reasons+1]=inspectorStatLabels[best.contributions[i].k] or best.contributions[i].k end
    result={status='fit',score=math.floor(math.max(0,math.min(1,best.score))*100+.5),reason=table.concat(reasons,', '),profile=best.p.name}
   else
    result={status='unknown'}

@@ -1,0 +1,23 @@
+name: Validate Loot Inspector PR
+on:
+  pull_request:
+    paths:
+      - 'VanitasClassFit/**'
+      - 'Tools/test_*.lua'
+      - '.github/workflows/validate-loot-inspector.yml'
+permissions:
+  contents: read
+jobs:
+  lua-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Parse all Lua sources
+        run: find VanitasClassFit -name '*.lua' -print0 | xargs -0 -n1 luac5.1 -p
+      - name: Weapon fit regression
+        run: lua5.1 Tools/test_weapon_fit.lua
+      - name: UI and cache regression
+        run: lua5.1 Tools/test_ui_cache.lua
+      - name: Loot Inspector event/UI test
+        run: lua5.1 Tools/test_loot_inspector.lua

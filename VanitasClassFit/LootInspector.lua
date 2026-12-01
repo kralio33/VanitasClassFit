@@ -133,7 +133,7 @@ local function modernRead()
         end
         item.players=people
        end
-       if item.finished then item.untilTime=math.max(item.untilTime,now()+8); historyItem(item) end
+       if item.finished then item.untilTime=math.min(item.untilTime,now()+8); historyItem(item) end
       end
      end
     end
@@ -229,6 +229,27 @@ local function createPanel()
  display:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Tooltips\\UI-Tooltip-Border',edgeSize=12})
  display:SetBackdropColor(.045,.055,.08,.92)
  display:SetBackdropBorderColor(.57,.48,.29,1)
+ display:SetScript('OnEnter',function(self)
+  if not GameTooltip or not GameTooltip.SetOwner then return end
+  GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+  GameTooltip:AddLine(L('VCF: Warum passt Bedarf?','VCF: Why does Need fit?'))
+  local count=0
+  for _,id in ipairs(order) do
+   local item=entries[id]
+   if item and item.link and item.untilTime>now() then
+    for _,p in pairs(item.players) do
+     if p.choice=='need' and count<12 then
+      local fit=evaluate(item,p)
+      local reason=(fit and fit.reason and fit.reason~='') and fit.reason or L('Keine zusätzlichen Werte','No detailed data')
+      GameTooltip:AddLine(p.name..': '..reason,.7,.8,.9,true)
+      count=count+1
+     end
+    end
+   end
+  end
+  GameTooltip:Show()
+ end)
+ display:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
  local title=display:CreateFontString(nil,'OVERLAY','GameFontNormal')
  title:SetPoint('TOPLEFT',12,-10)
  title:SetText(color('e2bf7b','Vanitas Loot Inspector'))

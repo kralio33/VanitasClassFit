@@ -881,7 +881,25 @@ SlashCmdList.VANITASCLASSFIT=function(msg)
  if msg=='loottest' then if VCF_LootInspector then VCF_LootInspector.ToggleDemo() end; return end
  if msg=='lootinspect history' then if VCF_LootInspector then VCF_LootInspector.ShowHistory() end; return end
  if msg=='lootinspect on' or msg=='lootinspect off' then VanitasClassFitDB.lootInspectorEnabled=msg=='lootinspect on'; if VCF_LootInspector then VCF_LootInspector.Refresh() end; return end
- if msg:match('^lootinspect scale ') then local n=tonumber(msg:match('([%d%.]+) VanitasClassFitDB.minimapHidden=msg=='minimap off'; if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end; return end
+ if msg:match('^lootinspect scale ') then
+  local n=tonumber(msg:match('([%d%.]+)'..'$'))
+  if not n then return end
+  VanitasClassFitDB.lootInspectorScale=math.max(.65,math.min(1.5,n))
+  if VCF_LootInspector then VCF_LootInspector.Refresh() end
+  return
+ end
+ if msg:match('^lootinspect threshold ') then
+  local n=tonumber(msg:match('(%d+)'..'$'))
+  if not n then return end
+  VanitasClassFitDB.lootInspectorThreshold=math.max(1,math.min(79,n))
+  if VCF_LootInspector then VCF_LootInspector.Refresh() end
+  return
+ end
+ if msg=='minimap on' or msg=='minimap off' then
+  VanitasClassFitDB.minimapHidden=msg=='minimap off'
+  if minimapButton then minimapButton:SetShown(not VanitasClassFitDB.minimapHidden) end
+  return
+ end
  if msg=='on' or msg=='off' then VanitasClassFitDB.enabled=msg=='on'; refreshLoot()
  elseif msg:match('^bis') or msg=='dungeons' then print(L('BiS vorübergehend entfernt.','BiS temporarily removed.')); return
  elseif msg=='gear' then refreshGear(); gearFrame:Show(); return

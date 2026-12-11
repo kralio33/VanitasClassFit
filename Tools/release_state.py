@@ -11,7 +11,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DB = 'Data/BiSData.lua'
 TOC = 'VanitasClassFit.toc'
-VERSION = re.compile(r'^## Version:\s*(\d+\.\d+\.\d+)\s*$', re.M)
+VERSION = re.compile(r'^## Version:\s*(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)\s*$', re.M)
 DATE = re.compile(r'\bdate="(\d{4}-\d{2}-\d{2})"')
 HEX = re.compile(r'\bsha256="[a-f0-9]{64}"')
 
@@ -118,7 +118,7 @@ def software_hash(files):
 def get_version(files):
     match = VERSION.search(files[TOC].decode('utf-8'))
     if not match:
-        raise ValueError('TOC version must be MAJOR.MINOR.PATCH')
+        raise ValueError('TOC version must be MAJOR.MINOR.PATCH with optional alpha/beta/rc suffix')
     return match[1]
 
 
@@ -144,6 +144,15 @@ def read_local(addon):
     return {p.relative_to(addon).as_posix(): p.read_bytes() for p in addon.rglob('*') if p.is_file()}
 
 
+def version_key(version):
+    core, sep, suffix = version.partition('-')
+    major, minor, patch = map(int, core.split('.'))
+    if not sep:
+        return (major, minor, patch, 3, 0)
+    stage, number = suffix.split('.')
+    return (major, minor, patch, {'alpha': 0, 'beta': 1, 'rc': 2}[stage], int(number))
+
+
 def plan(current, previous=None, previous_tag=None, uploaded=False, existing_cf_id=None, today=None):
     content, database = payload_hash(current)
     version = get_version(current)
@@ -152,7 +161,7 @@ def plan(current, previous=None, previous_tag=None, uploaded=False, existing_cf_
     if previous:
         old_content, old_db = payload_hash(previous)
         old_version = get_version(previous)
-        if tuple(map(int, version.split('.'))) < tuple(map(int, old_version.split('.'))):
+        if version_key(version) < version_key(old_version):
             raise ValueError('Refusing to publish a lower software version than the latest release')
     db_date = "none" if database == "none" else get_date(previous[DB]) if previous and old_db == database else today
     state = dict(software_version=version, database_date=db_date, database_hash=database,

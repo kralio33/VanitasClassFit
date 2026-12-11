@@ -21,7 +21,7 @@ function VCFWeaponFit.evaluate(p,item,level,slot)
  elseif c=='SHAMAN' then
   a=two and 1 or sub==15 and .48 or .85; d=two and .95 or sub==15 and .45 or .8
   b=speed and math.max(.25,1-math.abs(speed-(two and 3.5 or 2.6))*.45) or .7; reason='slow'
-  if two and level<20 and (sub==1 or sub==5) then a,d=.65,.5 end
+  -- Forever two-handed axes/maces are baseline; no Classic Era talent gate.
  elseif c=='WARRIOR' or c=='PALADIN' then
   if r=='tank' then a,b,d=two and .25 or .95,.85,two and .3 or .95; reason='tank'; if speed then b=math.max(.4,1-math.abs(speed-1.7)*.4) end
   else a=two and 1 or sub==15 and .6 or .85; d=a; b=speed and math.max(.3,1-math.abs(speed-(two and 3.5 or 2.7))*.4) or .7; reason='slow' end

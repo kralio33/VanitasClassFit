@@ -1,9 +1,20 @@
 ## Interface: 16001
 ## Title: VanitasClassFit
 ## Notes: Class suitability, equipment and talent comparison
-## Version: 0.8.0
+## Version: 2.0.0-alpha.2
 ## SavedVariables: VanitasClassFitDB
+IntelligenceProfiles.lua
+Intelligence.lua
+ItemEffects.lua
 WeaponFit.lua
 Rotation.lua
+Themes.lua
+TooltipRenderer.lua
 VanitasClassFit.lua
 LootInspector.lua
+PartyData.lua
+PartySync.lua
+PartyFrames.lua
+PartyLoot.lua
+PartyCore.lua
+UISettings.lua

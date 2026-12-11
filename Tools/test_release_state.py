@@ -79,4 +79,14 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'manually increase'):
             plan(current,self.old,self.new,True)
 
+    def test_prerelease_versions(self):
+        old = fixture(version='2.0.0-alpha.1')
+        new = fixture(version='2.0.0-alpha.2', code=b'print(2)')
+        self.assertEqual(plan(new, old, 'v2.0.0-alpha.1', True)['software_version'], '2.0.0-alpha.2')
+        with self.assertRaisesRegex(ValueError, 'lower software version'):
+            plan(old, new, 'v2.0.0-alpha.2', True)
+        stable = fixture(version='2.0.0', code=b'print(3)')
+        self.assertEqual(plan(stable, new, 'v2.0.0-alpha.2', True)['software_version'], '2.0.0')
+
+
 if __name__=='__main__':unittest.main()

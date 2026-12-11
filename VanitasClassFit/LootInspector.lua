@@ -30,14 +30,22 @@ end
 local entries={}
 local order={}
 local display
+local historyOpen=false
 local demo=false
-local history={}
+local session={}
 local lastPersist={}
 local ignored={}
 local lastTick=0
+local seen={}
+local tracking=false
 local function options() return VanitasClassFitDB or {} end
+local function partyMode() return VCF_Party and VCF_Party.LootVisible and VCF_Party.LootVisible() end
+local function wanted() local d=options(); return d.enabled~=false and (d.lootInspectorEnabled~=false or (d.partyEnabled and (not d.party or d.party.loot~=false))) end
+local function hold() return math.max(3,math.min(60,tonumber(options().party and options().party.hold) or 12)) end
 local function label(state)
  if state=='need' then return L('Bedarf','Need'),'8ddf77'
+ elseif state=='needoff' then return L('Bedarf (Off)','Need (off)'),'8ddf77'
+ elseif state=='transmog' then return L('Transmog','Transmog'),'d99bf5'
  elseif state=='greed' then return L('Gier','Greed'),'e5bb65'
  elseif state=='pass' then return L('Passen','Pass'),'a8a6a0'
  elseif state=='disenchant' then return L('Entzaubern','Disenchant'),'d99bf5'
@@ -61,10 +69,13 @@ local function stateFromModern(v)
  if type(v)=='string' then return stateFromValue(v) end
  local e=Enum and Enum.EncounterLootDropRollState
  if type(e)=='table' then
-  if v==e.NeedMainSpec or v==e.NeedOffSpec then return 'need' end
+  if v==nil then return 'pending' end
+  if v==e.NeedMainSpec then return 'need' end
+  if v==e.NeedOffSpec then return 'needoff' end
   if v==e.Greed then return 'greed' end
   if v==e.Pass then return 'pass' end
-  if v==e.Transmog then return 'greed' end
+  if v==e.Transmog then return 'transmog' end
+  if v==e.Disenchant then return 'disenchant' end
  end
  -- Never guess at numeric modern enum mappings.
  return 'pending'
@@ -76,7 +87,7 @@ local function normalizePlayer(info,modern)
  local cls=info.playerClass or info.class
  local lvl=info.level
  if not cls or not lvl then local c,l=nameClass(name); cls=cls or c; lvl=lvl or l end
- return {name=name,class=cls,level=lvl,choice=modern and stateFromModern(info.state or info.rollState) or stateFromValue(info.rollType or info.state),roll=info.roll or info.rollNumber,winner=info.isWinner or false}
+ return {name=name,guid=info.playerGUID,class=cls,level=lvl,choice=modern and stateFromModern(info.state or info.rollState) or stateFromValue(info.rollType or info.state),roll=info.roll or info.rollNumber,winner=info.isWinner or false}
 end
 local function add(id,link,duration)
  if not id then return end
@@ -86,9 +97,10 @@ local function add(id,link,duration)
  elseif link then entries[id].link=link end
 end
 local function historyItem(item)
- if not item or not item.link or not options().lootInspectorHistory then return end
- if lastPersist[item.id] then return end
+ if not item or not item.link or lastPersist[item.id] then return end
  lastPersist[item.id]=true
+ if item.winner then session[item.winner]=(session[item.winner] or 0)+1 end
+ if not options().lootInspectorHistory then return end
  local users={}
  for _,p in pairs(item.players) do
   users[#users+1]={name=p.name,class=p.class,choice=p.choice,roll=p.roll,winner=p.winner}
@@ -118,11 +130,17 @@ local function modernRead()
       local link=full.itemHyperlink or full.itemLink or drop.itemHyperlink
       local id='new:'..tostring(encID)..':'..tostring(key)
       -- Only track new events after logging in, not a backlog of old encounters.
-      if LI.ready then ignored[id]=true end
-      if not ignored[id] then
+      if LI.ready and not entries[id] then ignored[id]=true end
+      if not ignored[id] and (entries[id] or not seen[id]) then
+       local isNew=not entries[id]
+       seen[id]=true
        add(id,link,65)
-       for oldID,old in pairs(entries) do
-        if oldID:match('^roll:') and old.link and old.link==link then old.untilTime=0 end
+       local candidates={}
+       for oldID,old in pairs(entries) do if oldID:match('^roll:') and old.link and old.link==link and old.untilTime>now() then candidates[#candidates+1]=old end end
+       if isNew and #candidates==1 then
+        local provisional=candidates[1]; local expiry=provisional.untilTime; provisional.untilTime=0
+        local item=entries[id]; for n,v in pairs(provisional.players) do item.players[n]=v end
+        item.untilTime=expiry
        end
        local item=entries[id]
        if link then item.link=link end
@@ -135,9 +153,9 @@ local function modernRead()
          local p=normalizePlayer(raw,true)
          if p then people[p.name]=p end
         end
-        item.players=people
+        for name,p in pairs(people) do local old=item.players[name]; if old then if p.choice=='pending' then p.choice=old.choice end; p.roll=p.roll or old.roll end; item.players[name]=p end
        end
-       if item.finished then item.untilTime=math.min(item.untilTime,now()+8); historyItem(item) end
+       if item.finished then if not item.finishedAt then item.finishedAt=now(); item.untilTime=now()+hold() end; historyItem(item) end
       end
      end
     end
@@ -154,8 +172,10 @@ local function legacyRead()
  if type(n)~='number' then return end
  for i=1,math.min(30,n) do
   local rollID,link,numPlayers,isDone,winnerIdx=call(api.GetItem,i)
-  local id='old:'..i
-  if rollID or link then
+  local id=rollID and ('roll:'..tostring(rollID)) or ('old:'..i..':'..tostring(link))
+  if LI.ready and not entries[id] then ignored[id]=true end
+  if (rollID or link) and not ignored[id] and (entries[id] or not seen[id]) then
+   seen[id]=true
    add(id,link,65)
    local item=entries[id]
    item.finished=item.finished or isDone or false
@@ -164,13 +184,16 @@ local function legacyRead()
      local name,cls,choice,roll,isWinner=call(api.GetPlayerInfo,i,j)
      if name then
       local _,lvl=nameClass(name)
-      item.players[name]={name=name,class=cls,level=lvl,choice=stateFromValue(choice),roll=roll,winner=isWinner}
-      if isWinner or (winnerIdx and winnerIdx==j) then item.winner=name; item.finished=true end
+      local old=item.players[name]; local state=stateFromValue(choice); if state=='pending' and old then state=old.choice end
+      item.players[name]={name=name,class=cls,level=lvl,choice=state,roll=roll or (old and old.roll),winner=isWinner}
+      if isWinner or (winnerIdx and winnerIdx==j) then item.winner=name; item.finished=true; item.players[name].winner=true end
      end
     end
    end
+   if item.finished then if not item.finishedAt then item.finishedAt=now(); item.untilTime=now()+hold() end; historyItem(item) end
   end
  end
+ LI.ready=false
 end
 local function readRolls()
  if demo then return end
@@ -200,15 +223,15 @@ local function rowsFor(item)
  for i=1,maxRows do
   local p=members[i]
   local labelText,labelColor=label(p.choice)
-  local fit=p.choice=='need' and evaluate(item,p) or nil
+  local fit=(p.choice=='need' or p.choice=='needoff') and evaluate(item,p) or nil
   local summary=''
   if fit then
    if fit.status=='unusable' then summary=color('f16c66',L('Nicht nutzbar','Unusable'))
    elseif fit.status=='fit' and type(fit.score)=='number' then
     local threshold=tonumber(options().lootInspectorThreshold) or 40
     local c=fit.score<threshold and 'e67f5e' or fit.score>=80 and '7cc987' or 'e9bd73'
-    summary=color(c,tostring(fit.score)..'/100')
-    if options().lootInspectorWarnings~=false and fit.score<threshold then summary=summary..color('e67f5e',' !') end
+    summary=color(c,tostring(fit.score)..'/100'..(fit.confidence=='low' and '?' or '')..(fit.future and ' (Lv)' or ''))
+    if options().lootInspectorWarnings~=false and fit.confidence=='medium' and not fit.future and fit.score<threshold then summary=summary..color('e67f5e',' !') end
    else summary=color('aaaaaa','?') end
   end
   lines[#lines+1]=className(p)..'   '..color(labelColor,labelText)..'   '..(p.roll and tostring(p.roll)..'   ' or '')..summary..(p.winner and color('f8d774',' *') or '')
@@ -259,7 +282,7 @@ local function createPanel()
  title:SetText(color('e2bf7b','Vanitas Loot Inspector'))
  local close=CreateFrame('Button',nil,display,'UIPanelCloseButton')
  close:SetPoint('TOPRIGHT',2,2)
- close:SetScript('OnClick',function() display:Hide(); options().lootInspectorEnabled=false end)
+ close:SetScript('OnClick',function() display:Hide(); if historyOpen then historyOpen=false; return end; options().lootInspectorEnabled=false; if LI.ApplySettings then LI.ApplySettings() end end)
  display.body=display:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
  display.body:SetPoint('TOPLEFT',12,-35)
  display.body:SetWidth(320)
@@ -285,7 +308,8 @@ local function relocate()
  display:SetScale(math.max(.65,math.min(1.5,tonumber(db.lootInspectorScale) or 1)))
 end
 function LI.Refresh()
- if not options().enabled or options().lootInspectorEnabled==false then if display then display:Hide() end; return end
+ if historyOpen then if options().enabled==false then historyOpen=false; if display then display:Hide() end end; return end
+ if not options().enabled or options().lootInspectorEnabled==false or (partyMode() and not demo) then if display then display:Hide() end; return end
  local show={}
  for _,id in ipairs(order) do
   local item=entries[id]
@@ -309,6 +333,7 @@ function LI.Refresh()
  display:Show()
 end
 function LI.ToggleDemo()
+ historyOpen=false
  demo=not demo
  if demo then
   entries={}; order={}
@@ -326,10 +351,12 @@ function LI.ToggleDemo()
  if print then print('VCF Loot Inspector: '..(demo and L('Testmodus aktiv','Demo enabled') or L('Testmodus beendet','Demo disabled'))) end
 end
 function LI.ShowHistory()
+ historyOpen=true
  createPanel()
  display:ClearAllPoints()
  display:SetPoint('CENTER',UIParent,'CENTER')
- local lines={L('Letzte Lootentscheidungen (nur lokal)','Recent loot decisions (local only)'),' '}
+ local lines={L('Letzte Lootentscheidungen (nur lokal)','Recent loot decisions (local only)'),L('Gewonnene Rolls seit Gebietseintritt:','Won rolls since entering world:')}
+ local wins={}; for n,v in pairs(session) do wins[#wins+1]=n..': '..v end; table.sort(wins); lines[#lines+1]=#wins>0 and table.concat(wins,', ') or '—'; lines[#lines+1]=' '
  for i,entry in ipairs(options().lootInspectorLog or {}) do
   if i>12 then break end
   lines[#lines+1]=entry.item or '?'
@@ -339,43 +366,129 @@ function LI.ShowHistory()
   end
   lines[#lines+1]=' '
  end
- if #lines==2 then lines[#lines+1]=L('Noch keine Einträge','No entries yet') end
+ if #lines==4 then lines[#lines+1]=L('Noch keine Einträge','No entries yet') end
  display.body:SetText(table.concat(lines,'\n'))
  display:SetHeight(math.min(590,math.max(100,50+#lines*14)))
  display:Show()
 end
-local events=CreateFrame('Frame')
-for _,name in ipairs({'START_LOOT_ROLL','CANCEL_LOOT_ROLL','LOOT_HISTORY_UPDATE_DROP','LOOT_HISTORY_UPDATE_ENCOUNTER','LOOT_HISTORY_ROLL_CHANGED','LOOT_HISTORY_ROLL_COMPLETE','LOOT_HISTORY_CLEAR_HISTORY','GROUP_ROSTER_UPDATE','PLAYER_ENTERING_WORLD'}) do
- pcall(events.RegisterEvent,events,name)
+function LI.Active()
+ local out={}
+ if not wanted() then return out end
+ for _,id in ipairs(order) do local item=entries[id]; if item and item.link and item.untilTime>now() then out[#out+1]=item end end
+ table.sort(out,function(a,b) if a.created==b.created then return a.id<b.id end return a.created>b.created end)
+ return out
 end
-events:SetScript('OnEvent',function(_,event,id,ms)
- if demo then return end
- if event=='PLAYER_ENTERING_WORLD' then entries={};order={};lastPersist={};ignored={}; LI.ready=true
- elseif event=='LOOT_HISTORY_CLEAR_HISTORY' then entries={};order={};lastPersist={};ignored={}
- elseif event=='START_LOOT_ROLL' and id then
-  local link=call(GetLootRollItemLink,id)
-  add('roll:'..tostring(id),link,tonumber(ms) and ms/1000+3 or 65)
- elseif event=='CANCEL_LOOT_ROLL' and id then
-  local item=entries['roll:'..tostring(id)]
-  if item then item.untilTime=now()+3 end
+function LI.Player(item,unit)
+ if not item then return nil end
+ local guid=call(UnitGUID,unit)
+ if issecretvalue and issecretvalue(guid) then guid=nil end
+ local name,realm=call(UnitFullName,unit)
+ if (issecretvalue and (issecretvalue(name) or issecretvalue(realm))) or type(name)~='string' then return nil end
+ local normalized=realm and realm~='' and realm or call(GetNormalizedRealmName)
+ local full=normalized and (name..'-'..normalized:gsub('%s','')):lower()
+ local matches={}
+ for _,p in pairs(item.players) do
+  local pguid=p.guid; if issecretvalue and issecretvalue(pguid) then pguid=nil end
+  if guid and pguid and guid==pguid then return p end
+  if not (guid and pguid) and type(p.name)=='string' then
+   local n=p.name:gsub('%s',''):lower()
+   if full and n==full then return p end
+   if n==name:gsub('%s',''):lower() then matches[#matches+1]=p end
+  end
  end
- readRolls()
- LI.Refresh()
-end)
-events:SetScript('OnUpdate',function(_,elapsed)
+ if #matches~=1 then return nil end
+ local count=0
+ for i=0,4 do local u=i==0 and 'player' or 'party'..i; local n=call(UnitName,u); if not (issecretvalue and issecretvalue(n)) and n==name then count=count+1 end end
+ if count==1 then return matches[1] end
+end
+LI.Label=label
+-- Chat fallback only for unambiguous active item links and exact localized messages.
+-- Never infer a decision from arbitrary chat or from a duplicate identical item.
+local function patternFor(fmt)
+ if type(fmt)~='string' then return end
+ local chunks,order={},{}; local i,seq=1,0
+ while i<=#fmt do
+  local a,b,pos,kind=fmt:find('%%(%d+)%$([sd])',i)
+  local c,d,k=fmt:find('%%([sd])',i)
+  if c and (not a or c<a) then a,b,pos,kind=c,d,nil,k end
+  if not a then chunks[#chunks+1]=fmt:sub(i):gsub('([^%w])','%%%1'); break end
+  chunks[#chunks+1]=fmt:sub(i,a-1):gsub('([^%w])','%%%1'); seq=seq+1
+  order[#order+1]={index=tonumber(pos) or seq,kind=kind}; chunks[#chunks+1]=kind=='d' and '(%d+)' or '(.-)'; i=b+1
+ end
+ return '^'..table.concat(chunks)..'$',order
+end
+local templates={
+ {'LOOT_ROLL_NEED','need'}, {'LOOT_ROLL_GREED','greed'}, {'LOOT_ROLL_PASSED','pass'}, {'LOOT_ROLL_DISENCHANT','disenchant'},
+ {'LOOT_ROLL_NEED_SELF','need',true}, {'LOOT_ROLL_GREED_SELF','greed',true}, {'LOOT_ROLL_PASSED_SELF','pass',true}, {'LOOT_ROLL_DISENCHANT_SELF','disenchant',true},
+ {'LOOT_ROLL_ROLLED_NEED','need',false,true}, {'LOOT_ROLL_ROLLED_GREED','greed',false,true}, {'LOOT_ROLL_ROLLED_DE','disenchant',false,true},
+}
+local function canonicalLink(s) return type(s)=='string' and (s:match('|H(item:[^|]+)|h') or s:match('^(item:[^|]+)$')) or nil end
+local function readChat(msg)
+ if (issecretvalue and issecretvalue(msg)) or type(msg)~='string' then return end
+ local link=canonicalLink(msg); if not link then return end
+ local item,count=nil,0
+ for _,id in ipairs(order) do local x=entries[id]; if x and x.untilTime>now() and canonicalLink(x.link)==link then item=x; count=count+1 end end
+ if count~=1 then return end
+ for _,t in ipairs(templates) do
+  local fmt=_G[t[1]]; local pat,fields=patternFor(fmt)
+  if pat then
+   local matches={msg:match(pat)}
+   if #matches>0 then
+    local name,roll
+    if t[3] then name=call(UnitName,'player') end
+    for i,v in ipairs(matches) do
+     if fields[i].kind=='s' and not canonicalLink(v) and not t[3] then name=v:match('|Hplayer:([^:|]+)') or v:gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')
+     elseif fields[i].kind=='d' and t[4] and fields[i].index==1 and not (fmt:find('lootHistory:',1,true)) then roll=tonumber(v) end
+    end
+    if name and #name>0 and #name<100 then
+     local class,level=nameClass(name); if not class then return end
+     local p=item.players[name] or {name=name,class=class,level=level}; item.players[name]=p
+     if not p.choice or p.choice=='pending' then p.choice=t[2] end
+     if roll and roll>=1 and roll<=100 then p.roll=p.roll or roll end
+    end
+    return
+   end
+  end
+ end
+end
+local events=CreateFrame('Frame')
+local eventNames={'CHAT_MSG_LOOT','START_LOOT_ROLL','CANCEL_LOOT_ROLL','LOOT_HISTORY_UPDATE_DROP','LOOT_HISTORY_UPDATE_ENCOUNTER','LOOT_HISTORY_ROLL_CHANGED','LOOT_HISTORY_ROLL_COMPLETE','LOOT_HISTORY_CLEAR_HISTORY','GROUP_ROSTER_UPDATE','PLAYER_ENTERING_WORLD'}
+local function clear() entries={}; order={}; lastPersist={}; ignored={}; seen={} end
+local function tick(_,elapsed)
  lastTick=lastTick+(elapsed or 0)
  if lastTick<1.5 then return end
  lastTick=0
  if demo then return end
  if next(entries) then
-  -- Data can arrive without a dedicated event in some Forever builds.
   readRolls()
   local fresh={}
-  for _,id in ipairs(order) do
-   local item=entries[id]
-   if item and item.untilTime>now() then fresh[#fresh+1]=id else entries[id]=nil end
-  end
+  for _,id in ipairs(order) do local item=entries[id]; if item and item.untilTime>now() then fresh[#fresh+1]=id else entries[id]=nil end end
   order=fresh
   LI.Refresh()
  end
+end
+function LI.ApplySettings()
+ if wanted() and not tracking then
+  tracking=true; clear(); LI.ready=true; readRolls()
+  for _,name in ipairs(eventNames) do pcall(events.RegisterEvent,events,name) end
+  events:SetScript('OnUpdate',tick)
+ elseif not wanted() and tracking then
+  tracking=false; events:UnregisterAllEvents(); events:SetScript('OnUpdate',nil); clear(); demo=false
+ end
+ LI.Refresh()
+end
+local boot=CreateFrame('Frame'); boot:RegisterEvent('PLAYER_LOGIN'); boot:SetScript('OnEvent',function(self) self:UnregisterAllEvents(); LI.ApplySettings() end)
+events:SetScript('OnEvent',function(_,event,id,ms)
+ if demo then return end
+ if event=='CHAT_MSG_LOOT' then pcall(readChat,id); LI.Refresh(); return end
+ if event=='PLAYER_ENTERING_WORLD' then clear(); session={}; LI.ready=true
+ elseif event=='LOOT_HISTORY_CLEAR_HISTORY' then clear()
+ elseif event=='START_LOOT_ROLL' and id then
+  local link=call(GetLootRollItemLink,id); local key='roll:'..tostring(id); ignored[key]=nil; seen[key]=true
+  add(key,link,tonumber(ms) and ms/1000+3 or 65)
+ elseif event=='CANCEL_LOOT_ROLL' and id then
+  local item=entries['roll:'..tostring(id)]; if item and not item.finished then item.untilTime=math.min(item.untilTime,now()+hold()) end
+ end
+ readRolls()
+ LI.Refresh()
 end)

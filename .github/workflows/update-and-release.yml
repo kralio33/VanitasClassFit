@@ -27,10 +27,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1 lua5.4
       - run: python -m unittest discover -s Tools -p test_release_state.py
-      - run: lua5.1 Tools/test_weapon_fit.lua
-      - run: lua5.1 Tools/test_ui_cache.lua
+      - run: lua5.4 VanitasClassFit/Tools/test.lua VanitasClassFit
+      - run: lua5.4 VanitasClassFit/Tools/test_ui.lua VanitasClassFit
       - run: find VanitasClassFit -name '*.lua' -print0 | xargs -0 -n1 luac5.1 -p
       - name: Compare actual addon payload with latest GitHub release
         env:
@@ -151,7 +151,9 @@ jobs:
           else
             ids=$(jq -ce '[.[] | select(.name == "1.60.1") | .id] | if length == 1 then . else error("Set CURSEFORGE_GAME_VERSION_IDS to the verified Forever version ID") end' .release-state/versions.json)
           fi
-          jq -n --arg name "$name" --arg notes "$notes" --argjson ids "$ids" '{displayName:$name,changelog:$notes,changelogType:"text",gameVersions:$ids,releaseType:"beta"}' > .release-state/metadata.json
+          release_type=beta
+          if [[ "$version" == *-alpha.* ]]; then release_type=alpha; fi
+          jq -n --arg name "$name" --arg notes "$notes" --argjson ids "$ids" --arg release_type "$release_type" '{displayName:$name,changelog:$notes,changelogType:"text",gameVersions:$ids,releaseType:$release_type}' > .release-state/metadata.json
           http=$(curl --silent --show-error --max-time 180 -H "X-Api-Token: $CURSEFORGE_API_TOKEN" --form 'metadata=<.release-state/metadata.json' --form "file=@$file" "$api/projects/$CURSEFORGE_PROJECT_ID/upload-file" -o .release-state/cf-response.json -w '%{http_code}')
           if [[ "$http" =~ ^2[0-9][0-9]$ ]] && jq -e '.id | numbers | select(. > 0)' .release-state/cf-response.json >/dev/null; then
             jq --arg hash "$content" '. + {contentHash:$hash,submissionOnly:true}' .release-state/cf-response.json > curseforge-upload.json

@@ -1,9 +1,17 @@
+# Visual Overhaul 2.0.0-alpha.2
+
+Aktuelle Design-Änderungen und Bedienung: [VISUAL-OVERHAUL.md](VISUAL-OVERHAUL.md). Einstieg: `/vcf ui`.
+
+# Intelligence Update 2.0.0-alpha.1
+
+Aktuelle Änderungen, Bedienung und Grenzen: [INTELLIGENCE.md](INTELLIGENCE.md). Die nachfolgende Dokumentation beschreibt auch frühere Funktionen.
+
 # VanitasClassFit
 
 > **Dein persönlicher Ausrüstungsberater für WoW Forever.**  
 > Nicht nur das Item zählt – sondern wie es zu deinem Charakter passt.
 
-![Version](https://img.shields.io/badge/Version-0.7.1-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
+![Version](https://img.shields.io/badge/Version-2.0.0--alpha.2-7950a3) ![WoW](https://img.shields.io/badge/WoW-Forever-c49b49) ![Interface](https://img.shields.io/badge/Interface-16001-blue) ![Status](https://img.shields.io/badge/Status-Alpha-orange) ![Sprache](https://img.shields.io/badge/Sprache-DE%20%7C%20EN-green)
 
 VanitasClassFit (VCF) ist ein eigenständiges World-of-Warcraft-Addon, das die Eignung von Gegenständen für verschiedene Klassen analysiert und persönliche Ausrüstungsempfehlungen auf Basis von Talenten, Attributen und Setboni erstellt. Es hilft dir, Loot einzuordnen, sinnvolle Upgrades zu erkennen und Schwachstellen deiner Ausrüstung zu finden.
 
@@ -390,3 +398,7 @@ Geplante Ideen, noch nicht Bestandteil der aktuellen Version:
 
 **VanitasClassFit · v0.7.1 · Alpha**  
 Ein unabhängiges Community-Addon für WoW Forever. Keine offizielle Zugehörigkeit zum Spielbetreiber. Eine Lizenz wurde bislang nicht festgelegt.
+
+
+## 1.0.0-beta.1: Integrated Party Frames
+See [PARTY-FRAMES.md](PARTY-FRAMES.md) for installation, changes and limitations.
